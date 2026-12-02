@@ -5,10 +5,9 @@
   "description": "Kotori（小鳥 / 言採り）— 表面是可爱的「小鸟」，拆开则是「言（こと）+ 採り（とり）」：采撷词句之人（Sentence Miner 的绝佳和风雅称）。",
   "license": "MIT",
   "type": "module",
-  "packageManager": "pnpm@10.32.1",
   "engines": {
     "node": ">=22.13.0",
-    "pnpm": ">=10"
+    "pnpm": ">=10.34.5"
   },
   "scripts": {
     "typecheck": "pnpm -r exec tsc --noEmit",

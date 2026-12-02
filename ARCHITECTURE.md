@@ -12,8 +12,8 @@
 
 | Rule | Detail |
 | :--- | :--- |
-| **Toolchain** | Node `>=22.13` (built-in `node:sqlite`, `fetch`, `Intl.Segmenter`), pnpm 10, TypeScript 5.9 (`strict`, `exactOptionalPropertyTypes`, `noUncheckedIndexedAccess`, `verbatimModuleSyntax`), Vitest 4, Vite 7, React 19. Always `export PATH="$HOME/.local/share/fnm/node-versions/v22.22.1/installation/bin:$PATH"`. |
-| **Zero native addons** | `pnpm-workspace.yaml` has `onlyBuiltDependencies: []` (pnpm 10 then refuses to run any dependency build script) and `overrides` that delete `better-sqlite3`, `sqlite3`, `node-datachannel`, `canvas`, `sharp`, `utp-native`, `bufferutil`, `utf-8-validate`. `pnpm run check:native` scans the production tree of `@kotori/host-node` + `@kotori/core` for `.node`/`binding.gyp`/`node-gyp-build`/`prebuild-install` and fails CI. **Do not add webtorrent** (→ `webrtc-polyfill` → `node-datachannel`). Dev-only prebuilt executables (esbuild/rollup platform packages) are acceptable; they are never shipped at runtime. |
+| **Toolchain** | Node `>=22.13` (built-in `node:sqlite`, `fetch`, `Intl.Segmenter`), pnpm `>=10.34.5` (unpinned; uses local latest pnpm), TypeScript 5.9 (`strict`, `exactOptionalPropertyTypes`, `noUncheckedIndexedAccess`, `verbatimModuleSyntax`), Vitest 4, Vite 7, React 19. Always `export PATH="$HOME/.local/share/fnm/node-versions/v22.22.1/installation/bin:$PATH"`. |
+| **Zero native addons** | `pnpm-workspace.yaml` uses `allowBuilds` (`esbuild: false`, blocking all dependency build scripts by default in pnpm 10.26+/11/12) and `overrides` that delete `better-sqlite3`, `sqlite3`, `node-datachannel`, `canvas`, `sharp`, `utp-native`, `bufferutil`, `utf-8-validate`. `pnpm run check:native` scans the production tree of `@kotori/host-node` + `@kotori/core` for `.node`/`binding.gyp`/`node-gyp-build`/`prebuild-install` and fails CI. **Do not add webtorrent** (→ `webrtc-polyfill` → `node-datachannel`). Dev-only prebuilt executables (esbuild/rollup platform packages) are acceptable; they are never shipped at runtime. |
 | **Imports** | Extensionless relative imports (`'./foo'`), `moduleResolution: Bundler`. Workspace packages are consumed **as TypeScript source** (`main: ./src/index.ts`); no build step is needed for typecheck/tests. |
 | **File ownership** | A file is owned by exactly one coder (tables below). Never edit another package. Need a type change? Post `@designer` on the board with the exact diff; additive optional fields are pre-approved. |
 | **Errors** | Throw `KotoriError(code, message, { details })` from `@kotori/core`. Hosts serialise with `toShape()`, the REST client rebuilds with `fromShape()`. UI switches on `error.code`. |
@@ -70,7 +70,7 @@ host-android→ core, ui                             runtime deps: @capacitor/*,
 ```
 kotori/
 ├── package.json                 root scripts (typecheck, test, build, check:native)
-├── pnpm-workspace.yaml          onlyBuiltDependencies: [] + native overrides
+├── pnpm-workspace.yaml          allowBuilds + network settings + native overrides
 ├── tsconfig.base.json
 ├── vitest.config.ts             projects: packages/*
 ├── scripts/check-native-deps.mjs

@@ -68,7 +68,7 @@ flowchart LR
 | [`packages/host-node`](./packages/host-node) | 桌面宿主：Node 服务端（Hono 路由、`node:sqlite` WAL 数据库、HTTP 206 视频流、`ffmpeg` 字幕提取、纯 TS BitTorrent、下载管理器）+ 浏览器端 `RestPlatformHost`（REST + SSE）。`dist/server.mjs` 为 esbuild 单文件包，最终用户只需 `node`。 |
 | [`packages/host-android`](./packages/host-android) | Android 宿主：完全运行在 Capacitor WebView 内的 `CapacitorPlatformHost`（IndexedDB 存储、Filesystem 文件、直连 Gemini / Jimaku / mokuro.moe；种子链接交给外部 BT 应用）。 |
 
-**零原生插件保证**：`pnpm-workspace.yaml` 设置 `onlyBuiltDependencies: []`（pnpm 拒绝执行任何依赖的编译脚本）并屏蔽 `better-sqlite3`、`node-datachannel`、`sharp` 等原生模块；`pnpm check:native` 会扫描 `@kotori/host-node` 与 `@kotori/core` 的运行时依赖树，发现 `.node` / `binding.gyp` / `node-gyp` 即失败。数据库使用 Node 内置的 `node:sqlite`，BitTorrent 由纯 JS 的 `bencode` / `bittorrent-protocol` / `bittorrent-dht` / `ut_metadata` 加自研胶水实现（**不使用 webtorrent**）。
+**零原生插件保证**：`pnpm-workspace.yaml` 使用 `allowBuilds`（仅显式禁用 `esbuild: false`，其余依赖默认拒绝执行任何编译脚本）并屏蔽 `better-sqlite3`、`node-datachannel`、`sharp` 等原生模块；`pnpm check:native` 会扫描 `@kotori/host-node` 与 `@kotori/core` 的运行时依赖树，发现 `.node` / `binding.gyp` / `node-gyp` 即失败。数据库使用 Node 内置的 `node:sqlite`，BitTorrent 由纯 JS 的 `bencode` / `bittorrent-protocol` / `bittorrent-dht` / `ut_metadata` 加自研胶水实现（**不使用 webtorrent**）。
 
 ---
 
@@ -77,7 +77,7 @@ flowchart LR
 | 用途 | 要求 |
 | :--- | :--- |
 | 运行桌面版 | **Node.js ≥ 22.13**（内置 `node:sqlite`、`fetch`）。无需 Python / C++ 编译工具链。 |
-| 开发 / 构建 | 上述 Node.js + **pnpm 10**（`corepack enable` 后即可使用仓库声明的 `pnpm@10.32.1`） |
+| 开发 / 构建 | 上述 Node.js + **pnpm ≥ 10.34.5**（仓库不锁定具体版本，直接使用本机最新 pnpm） |
 | MKV 内嵌字幕（可选） | 系统已安装 `ffmpeg` 与 `ffprobe`（macOS：`brew install ffmpeg`；Debian/Ubuntu：`sudo apt install ffmpeg`）。未安装时该功能自动隐藏。 |
 | Android APK | JDK 21、Android SDK（含 Build-Tools 与 Platform），设置 `ANDROID_HOME` / `JAVA_HOME` |
 | AI 功能 | Google AI Studio API Key **或** Google Cloud Vertex AI 项目 |
@@ -88,7 +88,7 @@ flowchart LR
 
 ```bash
 git clone <repo-url> kotori && cd kotori
-corepack enable            # 启用 pnpm 10
+pnpm --version             # 需 pnpm >= 10.34.5（默认使用本机最新 pnpm）
 pnpm install               # 不会编译任何原生插件
 pnpm build                 # 构建 Web UI（dist/web）+ 服务端单文件包（dist/server.mjs）
 node packages/host-node/bin/kotori.mjs
