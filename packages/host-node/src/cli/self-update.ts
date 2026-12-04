@@ -41,6 +41,9 @@ export const DEFAULT_WEB_BASE_URL = 'https://github.com';
 export const MAX_DOWNLOAD_BYTES = 50 * 1024 * 1024; // 50 MiB
 export const MAX_CHECKSUM_BYTES = 64 * 1024; // 64 KiB
 export const MAX_METADATA_BYTES = 2 * 1024 * 1024; // 2 MiB
+export const DEFAULT_METADATA_TIMEOUT_MS = 30_000;
+export const DEFAULT_DOWNLOAD_TIMEOUT_MS = 120_000;
+const STALE_TEMP_AGE_MS = 60 * 60 * 1000; // 1 hour
 const MAX_REDIRECTS = 5;
 
 export const ALLOWED_DOWNLOAD_HOSTS: ReadonlySet<string> = new Set([
@@ -71,6 +74,7 @@ export interface ResolveInstallRootOptions {
   readonly installDir?: string;
   readonly env?: NodeJS.ProcessEnv;
   readonly moduleUrl?: string;
+  readonly timeoutMs?: number;
 }
 
 export interface SelfUpdateOptions {
@@ -86,6 +90,7 @@ export interface SelfUpdateOptions {
   readonly stderr?: (line: string) => void;
   readonly env?: NodeJS.ProcessEnv;
   readonly moduleUrl?: string;
+  readonly timeoutMs?: number;
 }
 
 export interface ReleaseInfo {
@@ -404,6 +409,7 @@ interface SecureFetchOptions {
   readonly fetchImpl: typeof fetch;
   readonly allowInsecureLoopback: boolean;
   readonly maxBytes: number;
+  readonly timeoutMs: number;
   readonly headers?: Readonly<Record<string, string>>;
   readonly method?: 'GET' | 'HEAD';
 }
@@ -470,6 +476,7 @@ async function secureFetch(rawUrl: string, options: SecureFetchOptions): Promise
     const reqInit: RequestInit = {
       method,
       redirect: 'manual',
+      signal: AbortSignal.timeout(options.timeoutMs),
       ...(options.headers ? { headers: options.headers } : {}),
     };
     const response = await options.fetchImpl(currentUrl, reqInit);
@@ -550,10 +557,12 @@ export async function discoverRelease(
     readonly currentVersion: string;
     readonly fetchImpl: typeof fetch;
     readonly allowInsecureLoopback: boolean;
+    readonly timeoutMs?: number;
   },
 ): Promise<ReleaseInfo> {
   const apiBase = options.apiBaseUrl.replace(/\/+$/, '');
   const webBase = options.webBaseUrl.replace(/\/+$/, '');
+  const timeoutMs = options.timeoutMs ?? DEFAULT_METADATA_TIMEOUT_MS;
   const headers: Record<string, string> = {
     Accept: 'application/vnd.github+json',
     'User-Agent': `kotori-self-update/${options.currentVersion}`,
@@ -567,6 +576,7 @@ export async function discoverRelease(
     fetchImpl: options.fetchImpl,
     allowInsecureLoopback: options.allowInsecureLoopback,
     maxBytes: MAX_METADATA_BYTES,
+    timeoutMs,
     headers,
   });
 
@@ -619,6 +629,7 @@ export async function discoverRelease(
       fetchImpl: options.fetchImpl,
       allowInsecureLoopback: options.allowInsecureLoopback,
       maxBytes: MAX_METADATA_BYTES,
+      timeoutMs,
       method: 'HEAD',
       headers: { 'User-Agent': `kotori-self-update/${options.currentVersion}` },
     });
@@ -633,6 +644,7 @@ export async function discoverRelease(
       fetchImpl: options.fetchImpl,
       allowInsecureLoopback: options.allowInsecureLoopback,
       maxBytes: MAX_METADATA_BYTES,
+      timeoutMs,
       headers: { 'User-Agent': `kotori-self-update/${options.currentVersion}` },
     });
     if (atomRes.status === 200) {
@@ -679,8 +691,9 @@ function readCurrentReleaseName(installRoot: string): string | undefined {
   }
 }
 
-function pruneOldReleases(releasesDir: string, activeTag: string, previousTag: string | undefined): void {
-  const versionDirs = readdirSync(releasesDir)
+function pruneOldReleases(releasesDir: string, activeTag: string, previousTag: string | undefined, activeStagingName?: string): void {
+  const entries = readdirSync(releasesDir);
+  const versionDirs = entries
     .filter((entry) => RELEASE_DIR_RE.test(entry))
     .filter((entry) => {
       try {
@@ -705,6 +718,22 @@ function pruneOldReleases(releasesDir: string, activeTag: string, previousTag: s
   for (const entry of versionDirs) {
     if (!keep.has(entry)) {
       rmSync(join(releasesDir, entry), { recursive: true, force: true });
+    }
+  }
+
+  // Sweep stale .staging-* / .backup-* directories left behind by interrupted runs.
+  const staleCutoff = Date.now() - STALE_TEMP_AGE_MS;
+  for (const entry of entries) {
+    if (entry === activeStagingName) continue;
+    if (!entry.startsWith('.staging-') && !entry.startsWith('.backup-')) continue;
+    const full = join(releasesDir, entry);
+    try {
+      const st = lstatSync(full);
+      if (st.isDirectory() && st.mtimeMs < staleCutoff) {
+        rmSync(full, { recursive: true, force: true });
+      }
+    } catch {
+      // Ignore concurrent cleanup
     }
   }
 }
@@ -735,6 +764,9 @@ export async function runSelfUpdate(
   const fetchImpl = options.fetchImpl ?? globalThis.fetch;
   const allowInsecureLoopback = options.allowInsecureLoopback === true;
 
+  const metadataTimeoutMs = options.timeoutMs ?? DEFAULT_METADATA_TIMEOUT_MS;
+  const downloadTimeoutMs = options.timeoutMs ?? DEFAULT_DOWNLOAD_TIMEOUT_MS;
+
   const release = await discoverRelease(args.version, {
     repo,
     apiBaseUrl,
@@ -742,6 +774,7 @@ export async function runSelfUpdate(
     currentVersion,
     fetchImpl,
     allowInsecureLoopback,
+    timeoutMs: metadataTimeoutMs,
   });
 
   const cmp = compareSemver(release.version, currentVersion);
@@ -775,6 +808,7 @@ export async function runSelfUpdate(
     fetchImpl,
     allowInsecureLoopback,
     maxBytes: MAX_CHECKSUM_BYTES,
+    timeoutMs: metadataTimeoutMs,
     headers: reqHeaders,
   });
   if (checksumRes.status !== 200) {
@@ -787,6 +821,7 @@ export async function runSelfUpdate(
     fetchImpl,
     allowInsecureLoopback,
     maxBytes: MAX_DOWNLOAD_BYTES,
+    timeoutMs: downloadTimeoutMs,
     headers: reqHeaders,
   });
   if (tarballRes.status !== 200) {
@@ -817,14 +852,12 @@ export async function runSelfUpdate(
     });
     auditTarEntries(listing.split(/\r?\n/).map((l) => l.trimEnd()).filter((l) => l.length > 0));
 
-    execFileSync('tar', ['-xzf', tarballPath, '-C', extractDir]);
+    execFileSync('tar', ['--no-same-owner', '-xzf', tarballPath, '-C', extractDir]);
     auditExtractedDir(extractDir);
+    chmodSync(extractDir, 0o755);
     chmodSync(join(extractDir, 'bin', 'kotori.mjs'), 0o755);
 
     if (existsSync(targetReleaseDir)) {
-      if (!args.force) {
-        throw new Error(`Target release directory already exists: ${targetReleaseDir} (use --force to overwrite)`);
-      }
       backupDir = join(releasesDir, `.backup-${release.tag}-${process.pid}-${randomBytes(4).toString('hex')}`);
       renameSync(targetReleaseDir, backupDir);
     }
@@ -847,7 +880,7 @@ export async function runSelfUpdate(
       backupDir = undefined;
     }
 
-    pruneOldReleases(releasesDir, release.tag, previousReleaseName);
+    pruneOldReleases(releasesDir, release.tag, previousReleaseName, basename(stagingDir));
   } catch (error) {
     if (backupDir) {
       if (movedIntoTarget) {

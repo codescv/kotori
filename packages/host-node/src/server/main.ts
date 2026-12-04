@@ -107,7 +107,12 @@ export async function openBrowser(url: string, dataDir: string, newBrowser = fal
 export async function main(argv: readonly string[] = process.argv.slice(2)): Promise<void> {
   const first = argv[0];
   if (first === 'self-update' || first === 'update') {
-    await runSelfUpdate(argv.slice(1));
+    try {
+      await runSelfUpdate(argv.slice(1));
+    } catch (error: unknown) {
+      console.error(`[kotori] self-update failed: ${error instanceof Error ? error.message : String(error)}`);
+      process.exitCode = 1;
+    }
     return;
   }
   if (argv.includes('--version') || argv.includes('-v')) {

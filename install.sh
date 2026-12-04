@@ -122,9 +122,9 @@ RESOLVED_NODE_PATH="$("$NODE_BIN" -e 'process.stdout.write(process.execPath)')"
 
 curl_fetch() {
   if [ "$IS_HTTPS" -eq 1 ]; then
-    curl --proto '=https' --proto-redir '=https' --tlsv1.2 "$@"
+    curl --connect-timeout 15 --proto '=https' --proto-redir '=https' --tlsv1.2 "$@"
   else
-    curl "$@"
+    curl --connect-timeout 15 "$@"
   fi
 }
 
@@ -285,8 +285,9 @@ fi
 RELEASES_DIR="$INSTALL_DIR/releases"
 mkdir -p "$RELEASES_DIR"
 STAGING_DIR="$(mktemp -d "$RELEASES_DIR/.staging.XXXXXX")"
+chmod 755 "$STAGING_DIR"
 
-tar -xzf "$TARBALL_PATH" -C "$STAGING_DIR"
+tar --no-same-owner -xzf "$TARBALL_PATH" -C "$STAGING_DIR"
 
 "$NODE_BIN" -e '
   const fs = require("node:fs");
@@ -299,53 +300,54 @@ tar -xzf "$TARBALL_PATH" -C "$STAGING_DIR"
   const releasesDir = path.join(installDir, "releases");
   const targetDir = path.join(releasesDir, tag);
 
-  // Post-extraction audit: zero symlinks, hardlinks, or special files; all realpaths inside stagingDir.
-  const rootPrefix = stagingDir.endsWith(path.sep) ? stagingDir : stagingDir + path.sep;
-  const realRoot = fs.realpathSync(stagingDir);
-  const realRootPrefix = realRoot.endsWith(path.sep) ? realRoot : realRoot + path.sep;
-
-  function walk(dir) {
-    for (const entry of fs.readdirSync(dir)) {
-      const full = path.join(dir, entry);
-      if (!full.startsWith(rootPrefix)) {
-        throw new Error(`Path escapes staging dir: ${full}`);
-      }
-      const st = fs.lstatSync(full);
-      if (st.isSymbolicLink()) throw new Error(`Symlink not allowed: ${full}`);
-      if (!st.isFile() && !st.isDirectory()) throw new Error(`Special file not allowed: ${full}`);
-      if (st.isFile() && st.nlink > 1) throw new Error(`Hardlink not allowed: ${full}`);
-      const realFull = fs.realpathSync(full);
-      if (!realFull.startsWith(realRootPrefix)) {
-        throw new Error(`Resolved path escapes staging dir: ${realFull}`);
-      }
-      if (st.isDirectory()) walk(full);
-    }
-  }
-  walk(stagingDir);
-
-  for (const rel of ["bin/kotori.mjs", "dist/server.mjs", "dist/web/index.html"]) {
-    const full = path.join(stagingDir, rel);
-    if (!fs.existsSync(full) || !fs.lstatSync(full).isFile()) {
-      throw new Error(`Missing required release file: ${rel}`);
-    }
-  }
-  const migDir = path.join(stagingDir, "dist/migrations");
-  if (!fs.existsSync(migDir) || !fs.lstatSync(migDir).isDirectory()) {
-    throw new Error("Missing required directory: dist/migrations");
-  }
-  fs.chmodSync(path.join(stagingDir, "bin/kotori.mjs"), 0o755);
-
-  let previousTag = null;
-  const currentLink = path.join(installDir, "current");
-  try {
-    const oldTarget = fs.readlinkSync(currentLink);
-    const oldBase = path.basename(oldTarget);
-    if (/^v\d+\.\d+\.\d+$/.test(oldBase)) previousTag = oldBase;
-  } catch {}
-
   let backupDir = null;
   let movedIntoTarget = false;
   try {
+    // Post-extraction audit: zero symlinks, hardlinks, or special files; all realpaths inside stagingDir.
+    const rootPrefix = stagingDir.endsWith(path.sep) ? stagingDir : stagingDir + path.sep;
+    const realRoot = fs.realpathSync(stagingDir);
+    const realRootPrefix = realRoot.endsWith(path.sep) ? realRoot : realRoot + path.sep;
+
+    function walk(dir) {
+      for (const entry of fs.readdirSync(dir)) {
+        const full = path.join(dir, entry);
+        if (!full.startsWith(rootPrefix)) {
+          throw new Error(`Path escapes staging dir: ${full}`);
+        }
+        const st = fs.lstatSync(full);
+        if (st.isSymbolicLink()) throw new Error(`Symlink not allowed: ${full}`);
+        if (!st.isFile() && !st.isDirectory()) throw new Error(`Special file not allowed: ${full}`);
+        if (st.isFile() && st.nlink > 1) throw new Error(`Hardlink not allowed: ${full}`);
+        const realFull = fs.realpathSync(full);
+        if (!realFull.startsWith(realRootPrefix)) {
+          throw new Error(`Resolved path escapes staging dir: ${realFull}`);
+        }
+        if (st.isDirectory()) walk(full);
+      }
+    }
+    walk(stagingDir);
+
+    for (const rel of ["bin/kotori.mjs", "dist/server.mjs", "dist/web/index.html"]) {
+      const full = path.join(stagingDir, rel);
+      if (!fs.existsSync(full) || !fs.lstatSync(full).isFile()) {
+        throw new Error(`Missing required release file: ${rel}`);
+      }
+    }
+    const migDir = path.join(stagingDir, "dist/migrations");
+    if (!fs.existsSync(migDir) || !fs.lstatSync(migDir).isDirectory()) {
+      throw new Error("Missing required directory: dist/migrations");
+    }
+    fs.chmodSync(stagingDir, 0o755);
+    fs.chmodSync(path.join(stagingDir, "bin/kotori.mjs"), 0o755);
+
+    let previousTag = null;
+    const currentLink = path.join(installDir, "current");
+    try {
+      const oldTarget = fs.readlinkSync(currentLink);
+      const oldBase = path.basename(oldTarget);
+      if (/^v\d+\.\d+\.\d+$/.test(oldBase)) previousTag = oldBase;
+    } catch {}
+
     if (fs.existsSync(targetDir)) {
       backupDir = path.join(releasesDir, `.backup-${tag}-${process.pid}-${crypto.randomBytes(4).toString("hex")}`);
       fs.renameSync(targetDir, backupDir);
