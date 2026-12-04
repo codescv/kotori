@@ -317,6 +317,36 @@ describe('Menu', () => {
     }
   });
 
+  it('closes when anchor scrolls out of an inner scroll container even if still within the viewport', () => {
+    setViewport(1000, 800);
+    let anchorTop = 200;
+    const spy = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      if (this.dataset.testid === 'overflow-box') return makeRect(0, 80, 1000, 720);
+      if (this.classList.contains('k-menu-anchor')) return makeRect(400, anchorTop, 60, 36);
+      if (this.classList.contains('k-menu')) return makeRect(0, 0, 200, 160);
+      return makeRect(0, 0, 0, 0);
+    });
+
+    try {
+      renderMenu();
+      const scrollBox = screen.getByTestId('overflow-box');
+      fireEvent.click(screen.getByTestId('menu-trigger'));
+      expect(screen.getByRole('menu')).toBeInTheDocument();
+
+      // Anchor scrolled inside the scroll box (still visible: 120..156 within 80..800) -> stays open & repositions.
+      anchorTop = 120;
+      fireEvent.scroll(scrollBox);
+      expect(screen.getByRole('menu').style.top).toBe('160px');
+
+      // Anchor scrolled above the scroll box top (40..76 <= container.top 80), even though y>=0 in viewport -> closes.
+      anchorTop = 40;
+      fireEvent.scroll(scrollBox);
+      expect(screen.queryByRole('menu')).toBeNull();
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   it('falls back cleanly in jsdom when getBoundingClientRect returns zeros', () => {
     renderMenu();
     fireEvent.click(screen.getByTestId('menu-trigger'));
@@ -360,5 +390,43 @@ describe('Tooltip', () => {
 
     fireEvent.mouseLeave(screen.getByTestId('tip-target').parentElement!);
     expect(screen.queryByRole('tooltip')).toBeNull();
+  });
+
+  it('dismisses on Escape and does not stick open on touch taps', () => {
+    setViewport(360, 640);
+    mockElementRects({
+      anchor: makeRect(100, 200, 32, 32),
+      tooltip: makeRect(0, 0, 120, 28),
+    });
+
+    render(
+      <Tooltip text="Repeat line">
+        <button type="button" data-testid="tip-btn">
+          R
+        </button>
+      </Tooltip>,
+    );
+
+    const wrapper = screen.getByTestId('tip-btn').parentElement!;
+    fireEvent.focus(wrapper);
+    expect(screen.getByRole('tooltip')).toBeInTheDocument();
+
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByRole('tooltip')).toBeNull();
+
+    // Touch tap should suppress subsequent synthetic mouseenter/focus.
+    const touchDown = new Event('pointerdown', { bubbles: true });
+    Object.defineProperty(touchDown, 'pointerType', { value: 'touch' });
+    fireEvent(wrapper, touchDown);
+    fireEvent.mouseEnter(wrapper);
+    fireEvent.focus(wrapper);
+    expect(screen.queryByRole('tooltip')).toBeNull();
+
+    // Non-touch pointer restores normal hover behavior.
+    const mouseMove = new Event('pointermove', { bubbles: true });
+    Object.defineProperty(mouseMove, 'pointerType', { value: 'mouse' });
+    fireEvent(wrapper, mouseMove);
+    fireEvent.mouseEnter(wrapper);
+    expect(screen.getByRole('tooltip')).toBeInTheDocument();
   });
 });

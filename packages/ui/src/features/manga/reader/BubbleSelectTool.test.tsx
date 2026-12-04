@@ -123,6 +123,32 @@ describe('BubbleSelectTool', () => {
       expect(card!.style.top).toBe('');
       expect(card!.style.right).not.toBe('');
       expect(card!.style.left).toBe('');
+      expect(card!.style.maxHeight).toMatch(/^calc\(.+ - 16px\)$/);
+    });
+  });
+
+  it('bounds maxHeight to available space above when a tall bottom-reaching selection flips upward', async () => {
+    const host = createMockPlatformHost({ latencyMs: 0 });
+    const page = (await host.manga.getPages(VOL))[3] as MangaPage;
+    render(
+      <HostProvider host={host}>
+        <BubbleSelectTool volumeId={VOL} page={page} onPageUpdated={() => {}} />
+      </HostProvider>,
+    );
+    const tool = screen.getByTestId('select-tool-3');
+    tool.getBoundingClientRect = () => ({ left: 0, top: 0, width: page.width, height: page.height, right: page.width, bottom: page.height, x: 0, y: 0, toJSON: () => ({}) });
+
+    // Selection spans from 10% down to 95% (spaceBelow = 5%, spaceAbove = 10% -> flips top, bottom capped at 85% -> avail = 15%).
+    fireEvent.pointerDown(tool, { clientX: Math.round(page.width * 0.1), clientY: Math.round(page.height * 0.1), button: 0, pointerId: 1 });
+    fireEvent.pointerMove(tool, { clientX: Math.round(page.width * 0.4), clientY: Math.round(page.height * 0.95), pointerId: 1 });
+    fireEvent.pointerUp(tool, { clientX: Math.round(page.width * 0.4), clientY: Math.round(page.height * 0.95), pointerId: 1 });
+
+    await waitFor(() => {
+      const card = tool.querySelector<HTMLElement>('.k-select-tool__result');
+      expect(card).not.toBeNull();
+      expect(card).toHaveAttribute('data-placement', 'top');
+      expect(card!.style.bottom).toBe('85%');
+      expect(card!.style.maxHeight).toBe('calc(15% - 16px)');
     });
   });
 });

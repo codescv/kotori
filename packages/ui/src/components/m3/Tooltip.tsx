@@ -1,5 +1,5 @@
 /** Plain M3 tooltip: portals to escape overflow clipping and clamps/flips inside the viewport. */
-import { useCallback, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 
 const VIEWPORT_MARGIN = 8;
@@ -12,11 +12,36 @@ interface TooltipPos {
   readonly bottom?: number;
 }
 
+function getTooltipBounds() {
+  const winW = typeof window !== 'undefined' ? window.innerWidth : 0;
+  const winH = typeof window !== 'undefined' ? window.innerHeight : 0;
+  const docEl = typeof document !== 'undefined' ? document.documentElement : null;
+  const vw = docEl && docEl.clientWidth > 0 ? Math.min(winW, docEl.clientWidth) : winW;
+  const vh = docEl && docEl.clientHeight > 0 ? Math.min(winH, docEl.clientHeight) : winH;
+  const layoutVh = docEl && docEl.clientHeight > 0 ? docEl.clientHeight : winH;
+
+  if (typeof document !== 'undefined' && document.fullscreenElement) {
+    const fsRect = document.fullscreenElement.getBoundingClientRect();
+    if (fsRect.width > 0 && fsRect.height > 0) {
+      return {
+        left: fsRect.left,
+        top: fsRect.top,
+        right: fsRect.right,
+        bottom: fsRect.bottom,
+        layoutVh: layoutVh || fsRect.bottom,
+      };
+    }
+  }
+  return { left: 0, top: 0, right: vw, bottom: vh, layoutVh };
+}
+
 export function Tooltip({ text, children }: { readonly text: string; readonly children: ReactNode }) {
   const [open, setOpen] = useState(false);
   const [pos, setPos] = useState<TooltipPos | null>(null);
+  const [, setFsVersion] = useState(0);
   const anchorRef = useRef<HTMLSpanElement>(null);
   const tipRef = useRef<HTMLSpanElement>(null);
+  const suppressTouchRef = useRef(false);
 
   const update = useCallback(() => {
     const anchorEl = anchorRef.current;
@@ -24,25 +49,35 @@ export function Tooltip({ text, children }: { readonly text: string; readonly ch
     if (!anchorEl || !tipEl) return;
     const anchor = anchorEl.getBoundingClientRect();
     const tip = tipEl.getBoundingClientRect();
-    const vw = typeof window !== 'undefined' ? window.innerWidth : 0;
-    const vh = typeof window !== 'undefined' ? window.innerHeight : 0;
+    const bounds = getTooltipBounds();
     const tipW = tip.width || tipEl.offsetWidth;
     const tipH = tip.height || tipEl.offsetHeight;
-    const availAbove = anchor.top - TRIGGER_GAP - VIEWPORT_MARGIN;
-    const availBelow = vh - VIEWPORT_MARGIN - (anchor.bottom + TRIGGER_GAP);
+    const availAbove = anchor.top - TRIGGER_GAP - (bounds.top + VIEWPORT_MARGIN);
+    const availBelow = bounds.bottom - VIEWPORT_MARGIN - (anchor.bottom + TRIGGER_GAP);
     const placement: 'top' | 'bottom' =
       (tipH > 0 ? tipH <= availAbove : availAbove >= 28) || availAbove >= availBelow ? 'top' : 'bottom';
     const center = anchor.left + anchor.width / 2 - tipW / 2;
-    const maxLeft = Math.max(VIEWPORT_MARGIN, vw - VIEWPORT_MARGIN - tipW);
-    const left = Math.round(Math.min(Math.max(center, VIEWPORT_MARGIN), maxLeft));
+    const minLeft = bounds.left + VIEWPORT_MARGIN;
+    const maxLeft = Math.max(minLeft, bounds.right - VIEWPORT_MARGIN - tipW);
+    const left = Math.round(Math.min(Math.max(center, minLeft), maxLeft));
     if (placement === 'top') {
-      const bottom = Math.round(vh - (anchor.top - TRIGGER_GAP));
+      const bottomEdge = Math.min(bounds.bottom - VIEWPORT_MARGIN, anchor.top - TRIGGER_GAP);
+      const bottom = Math.round(bounds.layoutVh - bottomEdge);
       setPos({ placement, left, bottom });
     } else {
-      const top = Math.max(VIEWPORT_MARGIN, Math.round(anchor.bottom + TRIGGER_GAP));
+      const top = Math.max(Math.round(bounds.top + VIEWPORT_MARGIN), Math.round(anchor.bottom + TRIGGER_GAP));
       setPos({ placement, left, top });
     }
   }, []);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpen(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open]);
 
   useLayoutEffect(() => {
     if (!open) {
@@ -50,11 +85,17 @@ export function Tooltip({ text, children }: { readonly text: string; readonly ch
       return;
     }
     update();
+    const onFullscreenChange = () => {
+      setFsVersion((v) => v + 1);
+      update();
+    };
     window.addEventListener('resize', update);
     window.addEventListener('scroll', update, true);
+    document.addEventListener('fullscreenchange', onFullscreenChange);
     return () => {
       window.removeEventListener('resize', update);
       window.removeEventListener('scroll', update, true);
+      document.removeEventListener('fullscreenchange', onFullscreenChange);
     };
   }, [open, update, text]);
 
@@ -87,9 +128,30 @@ export function Tooltip({ text, children }: { readonly text: string; readonly ch
       ref={anchorRef}
       className="k-tooltip"
       data-tooltip={text}
-      onMouseEnter={() => setOpen(true)}
+      onTouchStart={() => {
+        suppressTouchRef.current = true;
+        setOpen(false);
+      }}
+      onPointerDown={(e) => {
+        if (e.pointerType === 'touch') {
+          suppressTouchRef.current = true;
+          setOpen(false);
+        } else if (e.pointerType) {
+          suppressTouchRef.current = false;
+        }
+      }}
+      onPointerMove={(e) => {
+        if (e.pointerType === 'mouse' || e.pointerType === 'pen') {
+          suppressTouchRef.current = false;
+        }
+      }}
+      onMouseEnter={() => {
+        if (!suppressTouchRef.current) setOpen(true);
+      }}
       onMouseLeave={() => setOpen(false)}
-      onFocus={() => setOpen(true)}
+      onFocus={() => {
+        if (!suppressTouchRef.current) setOpen(true);
+      }}
       onBlur={() => setOpen(false)}
     >
       {children}

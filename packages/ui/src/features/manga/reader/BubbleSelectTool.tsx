@@ -132,13 +132,18 @@ export function BubbleSelectTool({ volumeId, page, onPageUpdated }: BubbleSelect
         const spaceAbove = selection.top;
         const placeAbove = spaceBelow < page.height * 0.3 && spaceAbove > spaceBelow;
         const alignRight = selection.left > page.width * 0.5;
+        const bottomOffset = Math.min(page.height - selection.top, page.height * 0.85);
+        const topOffset = Math.min(selection.bottom, page.height * 0.7);
+        const availHeight = placeAbove ? page.height - bottomOffset : page.height - topOffset;
+        const clampedMaxHeight = Math.max(0, Math.min(availHeight, page.height * 0.75));
         const resultStyle = {
           ...(alignRight
             ? { right: pct(Math.max(page.width * 0.02, Math.min(page.width - selection.right, page.width * 0.3)), page.width) }
             : { left: pct(Math.max(page.width * 0.02, Math.min(selection.left, page.width * 0.3)), page.width) }),
           ...(placeAbove
-            ? { bottom: pct(Math.min(page.height - selection.top, page.height * 0.85), page.height) }
-            : { top: pct(Math.min(selection.bottom, page.height * 0.7), page.height) }),
+            ? { bottom: pct(bottomOffset, page.height) }
+            : { top: pct(topOffset, page.height) }),
+          maxHeight: `calc(${pct(clampedMaxHeight, page.height)} - 16px)`,
         };
         return (
           <div

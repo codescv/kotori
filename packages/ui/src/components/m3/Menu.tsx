@@ -218,6 +218,19 @@ export function Menu({ trigger, items, align = 'end', placement = 'auto', classN
           setOpen(false);
           return;
         }
+        if (target instanceof Element && target.contains(anchorEl)) {
+          const containerRect = target.getBoundingClientRect();
+          if (
+            (containerRect.width > 0 || containerRect.height > 0) &&
+            (rect.bottom <= containerRect.top ||
+              rect.top >= containerRect.bottom ||
+              rect.right <= containerRect.left ||
+              rect.left >= containerRect.right)
+          ) {
+            setOpen(false);
+            return;
+          }
+        }
       }
       updatePosition();
     };
