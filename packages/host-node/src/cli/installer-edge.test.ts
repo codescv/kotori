@@ -416,4 +416,13 @@ describe('self-update edge cases', () => {
     const moduleUrl = pathToFileURL(join(root, 'releases', 'v0.1.46', 'dist', 'server.mjs')).href;
     expect(resolveInstallRoot({ env: {}, moduleUrl })).toBe(root);
   });
+
+  it('keeps install.sh strictly ASCII and POSIX-valid for macOS bash 3.2 /bin/sh', () => {
+    const script = readFileSync(INSTALL_SCRIPT, 'utf8');
+    // macOS /bin/sh (bash 3.2) treats UTF-8 lead bytes (e.g. `…` U+2026) directly
+    // following `$VAR` as identifier-continuation bytes, causing `VAR?: unbound variable`.
+    expect(/[^\x00-\x7f]/.test(script)).toBe(false);
+    execFileSync('sh', ['-n', INSTALL_SCRIPT]);
+    execFileSync('bash', ['--posix', '-n', INSTALL_SCRIPT]);
+  });
 });

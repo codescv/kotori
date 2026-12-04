@@ -132,7 +132,7 @@ curl_fetch() {
 RAW_VERSION="${KOTORI_VERSION:-}"
 
 if [ -z "$RAW_VERSION" ]; then
-  log "Resolving latest Kotori release…"
+  log "Resolving latest Kotori release..."
   LATEST_URL="$BASE_URL/releases/latest"
 
   # Prefer redirect resolution first (immune to GitHub API 60 req/hr rate limit).
@@ -190,7 +190,7 @@ TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/kotori-install.XXXXXX")"
 TARBALL_PATH="$TMP_DIR/$ARCHIVE_NAME"
 CHECKSUM_PATH="$TMP_DIR/$CHECKSUM_NAME"
 
-log "Downloading Kotori $TAG…"
+log "Downloading Kotori ${TAG}..."
 if ! curl_fetch -fsSL -o "$CHECKSUM_PATH" "$CHECKSUM_URL"; then
   err "Failed to download required SHA-256 checksum ($CHECKSUM_URL)."
   exit 1
