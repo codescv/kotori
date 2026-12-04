@@ -596,7 +596,8 @@ describe('Player · TranscriptPanel · SubtitleOverlay', () => {
         });
         expect(hud).toHaveAttribute('data-visible', 'true');
         fireEvent.click(within(hud).getByTestId('speed-button'));
-        expect(within(hud).getByRole('menu')).toBeInTheDocument();
+        expect(screen.getByRole('menu')).toBeInTheDocument();
+        expect(within(hud).getByTestId('speed-button').closest('.k-menu-anchor')).toHaveAttribute('data-open', 'true');
         act(() => {
           vi.advanceTimersByTime(4500);
         });

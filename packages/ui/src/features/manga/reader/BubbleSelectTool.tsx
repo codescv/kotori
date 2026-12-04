@@ -127,33 +127,48 @@ export function BubbleSelectTool({ volumeId, page, onPageUpdated }: BubbleSelect
           style={{ left: pct(live.left, page.width), top: pct(live.top, page.height), width: pct(live.right - live.left, page.width), height: pct(live.bottom - live.top, page.height) }}
         />
       )}
-      {selection && !drag && status !== 'idle' && (
-        <div
-          className="k-select-tool__result"
-          style={{ left: pct(Math.min(selection.left, page.width * 0.6), page.width), top: pct(Math.min(selection.bottom, page.height * 0.82), page.height) }}
-          onPointerDown={(e) => e.stopPropagation()}
-        >
-          {status === 'running' && (
-            <span className="k-row">
-              <CircularProgress size={20} /> {t('manga.reader.ocrRunning')}
-            </span>
-          )}
-          {status === 'error' && <span className="k-error-text">{t('common.error', { message: error ?? '' })}</span>}
-          {status === 'done' && result && (
-            <>
-              <p className="k-select-tool__text" lang="ja">
-                {result.text}
-              </p>
-              {result.confidence !== undefined && <span className="k-muted k-label-medium">{Math.round(result.confidence * 100)}%</span>}
-              <div className="k-row">
-                <Button variant="tonal" icon={saved ? 'check' : 'add'} disabled={saved || !result.text.trim()} onClick={() => void save()}>
-                  {saved ? t('manga.reader.saved') : t('manga.reader.saveBlock')}
-                </Button>
-              </div>
-            </>
-          )}
-        </div>
-      )}
+      {selection && !drag && status !== 'idle' && (() => {
+        const spaceBelow = page.height - selection.bottom;
+        const spaceAbove = selection.top;
+        const placeAbove = spaceBelow < page.height * 0.3 && spaceAbove > spaceBelow;
+        const alignRight = selection.left > page.width * 0.5;
+        const resultStyle = {
+          ...(alignRight
+            ? { right: pct(Math.max(page.width * 0.02, Math.min(page.width - selection.right, page.width * 0.3)), page.width) }
+            : { left: pct(Math.max(page.width * 0.02, Math.min(selection.left, page.width * 0.3)), page.width) }),
+          ...(placeAbove
+            ? { bottom: pct(Math.min(page.height - selection.top, page.height * 0.85), page.height) }
+            : { top: pct(Math.min(selection.bottom, page.height * 0.7), page.height) }),
+        };
+        return (
+          <div
+            className="k-select-tool__result"
+            data-placement={placeAbove ? 'top' : 'bottom'}
+            style={resultStyle}
+            onPointerDown={(e) => e.stopPropagation()}
+          >
+            {status === 'running' && (
+              <span className="k-row">
+                <CircularProgress size={20} /> {t('manga.reader.ocrRunning')}
+              </span>
+            )}
+            {status === 'error' && <span className="k-error-text">{t('common.error', { message: error ?? '' })}</span>}
+            {status === 'done' && result && (
+              <>
+                <p className="k-select-tool__text" lang="ja">
+                  {result.text}
+                </p>
+                {result.confidence !== undefined && <span className="k-muted k-label-medium">{Math.round(result.confidence * 100)}%</span>}
+                <div className="k-row">
+                  <Button variant="tonal" icon={saved ? 'check' : 'add'} disabled={saved || !result.text.trim()} onClick={() => void save()}>
+                    {saved ? t('manga.reader.saved') : t('manga.reader.saveBlock')}
+                  </Button>
+                </div>
+              </>
+            )}
+          </div>
+        );
+      })()}
     </div>
   );
 }

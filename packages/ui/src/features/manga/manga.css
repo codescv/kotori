@@ -74,7 +74,7 @@
 .k-reader__scrubber.is-rtl { direction: rtl; }
 .k-reader__scrubber-preview {
   position: absolute; bottom: calc(100% + 6px); left: 50%; transform: translateX(-50%); z-index: 6;
-  display: flex; align-items: center; gap: 10px; max-width: min(320px, 88vw); padding: 8px 12px;
+  display: flex; align-items: center; gap: 10px; max-width: min(320px, calc(100% - 16px), 88vw); padding: 8px 12px;
   border-radius: var(--md-sys-shape-corner-medium); background: var(--md-sys-color-surface-container-highest);
   color: var(--md-sys-color-on-surface); box-shadow: var(--md-sys-elevation-3); pointer-events: none;
 }
@@ -264,17 +264,18 @@
 /* ---- bubble select tool --------------------------------------------------------------- */
 .k-select-tool { position: absolute; inset: 0; cursor: crosshair; z-index: 3; touch-action: none; background: color-mix(in srgb, var(--md-sys-color-scrim) 8%, transparent); }
 .k-select-tool__hint {
-  position: absolute; left: 50%; top: 12px; transform: translateX(-50%); padding: 6px 12px; border-radius: var(--md-sys-shape-corner-full);
-  background: var(--md-sys-color-inverse-surface); color: var(--md-sys-color-inverse-on-surface); font: var(--md-sys-typescale-label-large); pointer-events: none; white-space: nowrap;
+  position: absolute; left: 50%; top: 12px; transform: translateX(-50%); max-width: calc(100% - 16px); padding: 6px 12px; border-radius: var(--md-sys-shape-corner-full);
+  background: var(--md-sys-color-inverse-surface); color: var(--md-sys-color-inverse-on-surface); font: var(--md-sys-typescale-label-large); pointer-events: none; text-align: center;
 }
 .k-select-tool__rect { position: absolute; border: 2px solid var(--md-sys-color-primary); border-radius: 6px; background: color-mix(in srgb, var(--md-sys-color-primary) 14%, transparent); pointer-events: none; }
 .k-select-tool__rect.is-running { animation: k-pulse 1.2s ease-in-out infinite; }
 @keyframes k-pulse { 50% { background: color-mix(in srgb, var(--md-sys-color-primary) 30%, transparent); } }
 .k-select-tool__result {
-  position: absolute; z-index: 4; max-width: min(320px, 70%); margin-top: 8px; padding: 12px; cursor: default;
+  position: absolute; z-index: 4; max-width: min(320px, 70%); max-height: 75%; overflow-y: auto; margin-top: 8px; padding: 12px; cursor: default;
   display: flex; flex-direction: column; gap: 8px; border-radius: var(--md-sys-shape-corner-medium);
   background: var(--md-sys-color-surface-container-high); color: var(--md-sys-color-on-surface); box-shadow: var(--md-sys-elevation-2);
 }
+.k-select-tool__result[data-placement="top"] { margin-top: 0; margin-bottom: 8px; }
 .k-select-tool__text { margin: 0; font-size: 18px; font-weight: 600; }
 
 /* ---- page guide ----------------------------------------------------------------------- */

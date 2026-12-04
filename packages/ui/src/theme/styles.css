@@ -587,15 +587,14 @@ textarea.k-field__input ~ .k-field__label { top: 18px; }
 /* ---- menu ------------------------------------------------------------------------ */
 .k-menu-anchor { position: relative; display: inline-flex; }
 .k-menu {
-  position: absolute; top: calc(100% + 4px); z-index: 50;
-  min-width: 196px; max-width: min(300px, calc(100vw - 24px)); max-height: 60vh;
+  position: fixed; z-index: 120;
+  min-width: 196px; max-width: min(300px, calc(100vw - 16px)); max-height: 60vh;
   overflow-y: auto; overflow-x: hidden;
   padding: 8px 0; border-radius: var(--md-sys-shape-corner-extra-small);
-  background: var(--md-sys-color-surface-container); box-shadow: var(--md-sys-elevation-2);
+  background: var(--md-sys-color-surface-container); color: var(--md-sys-color-on-surface);
+  box-shadow: var(--md-sys-elevation-2);
   animation: k-fade-in var(--md-sys-motion-duration-short4);
 }
-.k-menu--end { right: 0; }
-.k-menu--start { left: 0; }
 .k-menu__header { padding: 8px 16px; font: var(--md-sys-typescale-label-medium); color: var(--md-sys-color-on-surface-variant); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .k-menu__heading { padding: 8px 16px 4px; font: var(--md-sys-typescale-label-small); color: var(--md-sys-color-primary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .k-menu__heading ~ .k-menu__heading { margin-top: 4px; padding-top: 8px; border-top: 1px solid var(--md-sys-color-outline-variant); }
@@ -614,13 +613,13 @@ textarea.k-field__input ~ .k-field__label { top: 18px; }
 
 /* ---- tooltip ---------------------------------------------------------------------- */
 .k-tooltip { position: relative; display: inline-flex; }
-.k-tooltip::after {
-  content: attr(data-tooltip); position: absolute; bottom: calc(100% + 4px); left: 50%; transform: translateX(-50%);
-  padding: 4px 8px; border-radius: 4px; white-space: nowrap; pointer-events: none;
+.k-tooltip__bubble {
+  position: fixed; z-index: 130;
+  max-width: min(280px, calc(100vw - 16px)); padding: 4px 8px; border-radius: 4px; pointer-events: none;
   background: var(--md-sys-color-inverse-surface); color: var(--md-sys-color-inverse-on-surface);
-  font: var(--md-sys-typescale-body-small); opacity: 0; transition: opacity var(--md-sys-motion-duration-short4);
+  font: var(--md-sys-typescale-body-small); box-shadow: var(--md-sys-elevation-1);
+  animation: k-fade-in var(--md-sys-motion-duration-short4);
 }
-.k-tooltip:hover::after, .k-tooltip:focus-within::after { opacity: 1; }
 
 /* ---- snackbar ---------------------------------------------------------------------- */
 .k-snackbar {

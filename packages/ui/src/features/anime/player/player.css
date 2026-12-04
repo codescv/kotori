@@ -242,7 +242,7 @@
     opacity var(--md-sys-motion-duration-short4) var(--md-sys-motion-easing-standard),
     visibility 0s linear 0s;
 }
-.k-hud:has([role="menu"]) {
+.k-hud:has([role="menu"], .k-menu-anchor[data-open="true"]) {
   z-index: 25;
 }
 .k-hud[data-visible="false"] {
@@ -384,17 +384,6 @@
 }
 .k-hud .k-player__scrub::-moz-range-track {
   background: rgb(255 255 255 / 0.32);
-}
-.k-hud .k-menu {
-  color: var(--md-sys-color-on-surface);
-}
-.k-hud__top .k-menu {
-  max-height: min(60vh, calc(100dvh - 72px));
-}
-.k-hud__bottom .k-menu {
-  top: auto;
-  bottom: calc(100% + 8px);
-  max-height: min(60vh, calc(100dvh - 104px));
 }
 
 /* Subtitle overlay & badges in immersive mode */

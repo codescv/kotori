@@ -252,7 +252,7 @@ function PlayerView({ seriesId, episode, reloadEpisode }: { readonly seriesId: s
     if (!immersive || !hudVisible) return;
     if ((!clock.playing && !immersiveDrawerOpen) || scrubbing) return;
     const id = setTimeout(() => {
-      const menuOpen = Boolean(playerRef.current?.querySelector('[role="menu"]'));
+      const menuOpen = Boolean(playerRef.current?.querySelector('[role="menu"], .k-menu-anchor[data-open="true"]'));
       const dialogOpen = typeof document !== 'undefined' && Boolean(document.querySelector('.k-dialog-scrim'));
       if (!menuOpen && !dialogOpen) {
         hudVisibleRef.current = false;

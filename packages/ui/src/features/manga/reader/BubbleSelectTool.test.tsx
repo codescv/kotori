@@ -94,4 +94,35 @@ describe('BubbleSelectTool', () => {
     await new Promise((r) => setTimeout(r, 10));
     expect(ocr).not.toHaveBeenCalled();
   });
+
+  it('flips result popover upward and anchors to right edge when selection is near bottom-right', async () => {
+    const host = createMockPlatformHost({ latencyMs: 0 });
+    const page = (await host.manga.getPages(VOL))[3] as MangaPage;
+    render(
+      <HostProvider host={host}>
+        <BubbleSelectTool volumeId={VOL} page={page} onPageUpdated={() => {}} />
+      </HostProvider>,
+    );
+    const tool = screen.getByTestId('select-tool-3');
+    tool.getBoundingClientRect = () => ({ left: 0, top: 0, width: page.width, height: page.height, right: page.width, bottom: page.height, x: 0, y: 0, toJSON: () => ({}) });
+
+    const left = Math.round(page.width * 0.72);
+    const right = Math.round(page.width * 0.96);
+    const top = Math.round(page.height * 0.78);
+    const bottom = Math.round(page.height * 0.96);
+
+    fireEvent.pointerDown(tool, { clientX: left, clientY: top, button: 0, pointerId: 1 });
+    fireEvent.pointerMove(tool, { clientX: right, clientY: bottom, pointerId: 1 });
+    fireEvent.pointerUp(tool, { clientX: right, clientY: bottom, pointerId: 1 });
+
+    await waitFor(() => {
+      const card = tool.querySelector<HTMLElement>('.k-select-tool__result');
+      expect(card).not.toBeNull();
+      expect(card).toHaveAttribute('data-placement', 'top');
+      expect(card!.style.bottom).not.toBe('');
+      expect(card!.style.top).toBe('');
+      expect(card!.style.right).not.toBe('');
+      expect(card!.style.left).toBe('');
+    });
+  });
 });
