@@ -1,5 +1,5 @@
 import { existsSync, mkdtempSync } from 'node:fs';
-import { mkdir, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -503,5 +503,100 @@ describe('NodeAnimeService — animeRoots folder detection, split consolidation 
 
     // Deleting a non-existent episode rejects with not-found.
     await expect(ctx.host.anime.removeEpisode('ep_missing', true)).rejects.toMatchObject({ code: 'not-found' });
+  });
+
+  it('removeEpisode(id, true) unlinks symlinked video without touching its target and never resurrects it; defends against mis-attached sibling subtitle tracks', async () => {
+    const showDir = join(dir, 'Videos', 'SymlinkVideo');
+    const storageDir = join(dir, 'Storage');
+    await mkdir(showDir, { recursive: true });
+    await mkdir(storageDir, { recursive: true });
+
+    const realVideo = join(storageDir, 'real-ep1.mkv');
+    const linkedVideo = join(showDir, 'Ep1.mkv');
+    const ep1Sub = join(showDir, 'Ep1.ja.srt');
+    const ep10Sub = join(showDir, 'Ep10.ja.srt');
+    await writeFile(realVideo, new Uint8Array(256));
+    await symlink(realVideo, linkedVideo);
+    await writeFile(ep1Sub, '1\n00:00:01,000 --> 00:00:02,000\n第一話\n', 'utf8');
+    await writeFile(ep10Sub, '1\n00:00:01,000 --> 00:00:02,000\n第十話\n', 'utf8');
+
+    const series = await ctx.host.anime.importSeries({ path: showDir });
+    const [ep1] = await ctx.host.anime.listEpisodes(series.id);
+    expect(ep1).toBeDefined();
+
+    // Inject a stale/corrupted DB external track pointing to Ep10.ja.srt on Ep1 to verify defense-in-depth.
+    ctx.repos.tracks.upsert({
+      id: 'tr_bogus_ep10',
+      episodeId: ep1!.id,
+      origin: 'external',
+      format: 'srt',
+      label: 'Bogus Ep10',
+      filePath: ep10Sub,
+    });
+
+    await ctx.host.anime.removeEpisode(ep1!.id, true);
+
+    // Symlink itself is unlinked, real target outside showDir survives, Ep1.ja.srt deleted, Ep10.ja.srt protected.
+    expect(existsSync(linkedVideo)).toBe(false);
+    expect(existsSync(realVideo)).toBe(true);
+    expect(existsSync(ep1Sub)).toBe(false);
+    expect(existsSync(ep10Sub)).toBe(true);
+
+    // Next listEpisodes must NOT resurrect ep1, and parent series stays intact with 0 episodes.
+    expect(await ctx.host.anime.listEpisodes(series.id)).toEqual([]);
+    expect((await ctx.host.anime.getSeries(series.id)).episodeCount).toBe(0);
+  });
+
+  it('removeEpisode(id, true) on a read-only directory excludes the undeleted file and emits library-changed so listEpisodes never resurrects it with wiped progress', async () => {
+    const showDir = join(dir, 'Videos', 'ReadOnlyDir');
+    await mkdir(showDir, { recursive: true });
+    const ep1Path = join(showDir, 'Show - 01.mp4');
+    await writeFile(ep1Path, new Uint8Array(256));
+
+    const series = await ctx.host.anime.importSeries({ path: showDir });
+    const [ep1] = await ctx.host.anime.listEpisodes(series.id);
+    expect(ep1).toBeDefined();
+    await ctx.host.anime.saveProgress(ep1!.id, { positionMs: 12_000, durationMs: 60_000, updatedAt: 5000 });
+
+    events.length = 0;
+    await chmod(showDir, 0o555);
+    try {
+      // Running as root ignores chmod 0o555; only assert rejection when non-root.
+      const isRoot = typeof process.getuid === 'function' && process.getuid() === 0;
+      if (!isRoot) {
+        await expect(ctx.host.anime.removeEpisode(ep1!.id, true)).rejects.toMatchObject({ code: 'io' });
+        expect(existsSync(ep1Path)).toBe(true);
+        expect(events).toContainEqual({ type: 'library-changed', scope: 'anime' });
+        // Episode must NOT be resurrected on listEpisodes despite file remaining on disk!
+        expect(await ctx.host.anime.listEpisodes(series.id)).toEqual([]);
+        expect((await ctx.host.anime.getSeries(series.id)).episodeCount).toBe(0);
+      }
+    } finally {
+      await chmod(showDir, 0o755);
+    }
+  });
+
+  it('prunes stale excluded_episode_paths once the file vanishes from disk so a re-downloaded file with the same name is picked up', async () => {
+    const showDir = join(dir, 'Videos', 'PruneStaleExcl');
+    await mkdir(showDir, { recursive: true });
+    const ep1Path = join(showDir, 'Show - 01.mp4');
+    const ep2Path = join(showDir, 'Show - 02.mp4');
+    await writeFile(ep1Path, new Uint8Array(256));
+    await writeFile(ep2Path, new Uint8Array(256));
+
+    const series = await ctx.host.anime.importSeries({ path: showDir });
+    const [ep1] = await ctx.host.anime.listEpisodes(series.id);
+    await ctx.host.anime.removeEpisode(ep1!.id, false);
+    expect(await ctx.host.anime.listEpisodes(series.id)).toHaveLength(1);
+
+    // User removes ep1 externally on disk -> sync prunes the stale exclusion.
+    await rm(ep1Path, { force: true });
+    expect(await ctx.host.anime.listEpisodes(series.id)).toHaveLength(1);
+
+    // Later user re-downloads the same filename -> next listEpisodes picks it up cleanly!
+    await writeFile(ep1Path, new Uint8Array(512));
+    const afterRedownload = await ctx.host.anime.listEpisodes(series.id);
+    expect(afterRedownload).toHaveLength(2);
+    expect(afterRedownload.some((e) => e.filePath === ep1Path)).toBe(true);
   });
 });

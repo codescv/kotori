@@ -201,4 +201,54 @@ describe('SeriesDetail & EditSeriesDialog', () => {
     expect(await screen.findByTestId('series-episodes-empty')).toBeInTheDocument();
     expect(await host.anime.getSeries(targetSeries!.id)).toMatchObject({ id: targetSeries!.id, episodeCount: 0 });
   });
+
+  it('counts only external sidecar subtitle tracks in the delete-files warning and invalidates the store on delete error', async () => {
+    const host = createMockPlatformHost({ latencyMs: 0 });
+    const [targetSeries] = await host.anime.listSeries();
+    const [ep1] = await host.anime.listEpisodes(targetSeries!.id);
+    expect(ep1).toBeDefined();
+
+    // Add a managed imported track and extract an embedded track if present — neither should be counted as an external sidecar file.
+    await host.anime.addSubtitleTrack(ep1!.id, {
+      fileName: 'managed-import.ja.srt',
+      content: '1\n00:00:01,000 --> 00:00:02,000\n管理字幕\n',
+      language: 'ja',
+    });
+    const embeddedTrack = ep1!.subtitleTracks.find((tr) => tr.origin === 'embedded' && tr.streamIndex !== undefined);
+    if (embeddedTrack?.streamIndex !== undefined) {
+      await host.anime.extractEmbeddedTrack(ep1!.id, embeddedTrack.streamIndex);
+    }
+
+    const refreshedEp1 = await host.anime.getEpisode(ep1!.id);
+    const externalCount = refreshedEp1.subtitleTracks.filter((tr) => tr.origin === 'external' && Boolean(tr.filePath)).length;
+    const totalWithPath = refreshedEp1.subtitleTracks.filter((tr) => Boolean(tr.filePath)).length;
+    expect(totalWithPath).toBeGreaterThan(externalCount);
+
+    await useAnimeStore.getState().loadSeries(host);
+    render(
+      <HostProvider host={host}>
+        <SeriesDetail seriesId={targetSeries!.id} />
+      </HostProvider>,
+    );
+
+    fireEvent.click(await screen.findByTestId(`delete-episode-btn-${ep1!.id}`));
+    const dialog = await screen.findByTestId('delete-episode-dialog');
+    fireEvent.click(within(dialog).getByRole('switch'));
+
+    const warning = screen.getByTestId('delete-episode-warning');
+    if (externalCount > 0) {
+      expect(warning.textContent).toContain(String(externalCount));
+      expect(warning.textContent).not.toContain(String(totalWithPath));
+    }
+
+    // Simulate a host error during removeEpisode -> snackbar shows error AND store.invalidate(host) runs to keep list fresh.
+    vi.spyOn(host.anime, 'removeEpisode').mockRejectedValueOnce(new Error('EACCES: read-only filesystem'));
+    const invalidateSpy = vi.spyOn(useAnimeStore.getState(), 'invalidate');
+
+    fireEvent.click(screen.getByTestId('delete-episode-confirm-btn'));
+
+    await waitFor(() => expect(invalidateSpy).toHaveBeenCalledWith(host));
+    expect(useSnackbarStore.getState().queue.at(-1)?.tone).toBe('error');
+    expect(useSnackbarStore.getState().queue.at(-1)?.text).toContain('EACCES');
+  });
 });

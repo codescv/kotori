@@ -164,6 +164,7 @@ export function SeriesDetail({ seriesId }: { readonly seriesId: string }) {
           : t('anime.episode.deleted', { title: epTitle }),
       );
     } catch (e: unknown) {
+      void useAnimeStore.getState().invalidate(host);
       showSnackbar(errMsg(e), { tone: 'error' });
     } finally {
       setDeletingEpisode(false);
@@ -171,9 +172,13 @@ export function SeriesDetail({ seriesId }: { readonly seriesId: string }) {
   };
 
   const deleteTargetTitle = deleteTarget ? formatAnimeEpisodeTitle(deleteTarget, displaySeriesTitle, t) : '';
-  const deleteTargetSubFileCount = deleteTarget
-    ? deleteTarget.subtitleTracks.filter((tr) => Boolean(tr.filePath)).length
-    : 0;
+  const deleteTargetExternalSubs = deleteTarget
+    ? deleteTarget.subtitleTracks.filter((tr) => tr.origin === 'external' && Boolean(tr.filePath))
+    : [];
+  const deleteTargetSubFileCount = deleteTargetExternalSubs.length;
+  const deleteTargetExternalSubNames = deleteTargetExternalSubs
+    .map((tr) => tr.filePath?.split(/[\\/]/).pop() ?? tr.label)
+    .filter((name, i, arr) => Boolean(name) && arr.indexOf(name) === i);
 
   return (
     <div className="k-page">
@@ -345,11 +350,19 @@ export function SeriesDetail({ seriesId }: { readonly seriesId: string }) {
               {...(deleteFiles ? {} : { supportingText: t('anime.episode.deleteKeepFilesHint') })}
             />
             {deleteFiles && (
-              <p className="k-body-small k-error-text" role="alert" data-testid="delete-episode-warning">
-                {deleteTargetSubFileCount > 0
-                  ? t('anime.episode.deleteFilesWarningWithSubs', { count: deleteTargetSubFileCount })
-                  : t('anime.episode.deleteFilesWarningNoSubs')}
-              </p>
+              <div className="k-stack" style={{ gap: 4 }}>
+                <p className="k-body-small k-error-text" role="alert" data-testid="delete-episode-warning">
+                  {deleteTargetSubFileCount > 0
+                    ? t('anime.episode.deleteFilesWarningWithSubs', { count: deleteTargetSubFileCount })
+                    : t('anime.episode.deleteFilesWarningNoSubs')}
+                </p>
+                {deleteTargetExternalSubNames.length > 0 && (
+                  <div className="k-body-small k-muted" data-testid="delete-episode-sub-files">
+                    {deleteTargetExternalSubNames.slice(0, 3).join(', ')}
+                    {deleteTargetExternalSubNames.length > 3 ? ` (+${deleteTargetExternalSubNames.length - 3})` : ''}
+                  </div>
+                )}
+              </div>
             )}
             {deletingEpisode && <LinearProgress />}
           </div>

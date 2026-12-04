@@ -20,7 +20,7 @@ import type {
   SubtitleFormat,
   SubtitleTrack,
 } from '@kotori/core';
-import { createSubtitleSearchClient, detectSubtitleFormat, detectSubtitleLanguageFromName, matchJimakuFilesToEpisodes, parseSubtitle } from '@kotori/core';
+import { createSubtitleSearchClient, detectSubtitleFormat, detectSubtitleLanguageFromName, matchJimakuFilesToEpisodes, parseEpisodeName, parseSubtitle } from '@kotori/core';
 import type { Repositories } from '../../db/repositories';
 import { transaction, type Database } from '../../db/sqlite';
 import { SUBTITLE_EXTENSIONS, VIDEO_EXTENSIONS, scanAnimeFolder, stemMatches, type ScannedSeries } from '../../library/anime-scanner';
@@ -70,8 +70,8 @@ function fileStem(name: string): string {
   return name.slice(0, name.length - extname(name).length);
 }
 
-/** Delete a regular file safely: ignores ENOENT, refuses directories, symlinks, and special files. */
-async function safeDeleteRegularFile(filePath: string): Promise<void> {
+/** Delete a regular file or symlink safely: ignores ENOENT, refuses directories and special files. Never follows symlinks to delete targets. */
+async function safeDeleteFileOrSymlink(filePath: string): Promise<void> {
   const abs = resolve(filePath);
   let st;
   try {
@@ -80,7 +80,7 @@ async function safeDeleteRegularFile(filePath: string): Promise<void> {
     if ((err as NodeJS.ErrnoException).code === 'ENOENT') return;
     throw err;
   }
-  if (!st.isFile()) return;
+  if (st.isDirectory() || (!st.isFile() && !st.isSymbolicLink())) return;
   await rm(abs, { force: true });
 }
 
@@ -191,6 +191,37 @@ export function createAnimeService(deps: AnimeServiceDeps): NodeAnimeService {
     if (excluded.size === 0) return scan;
     const episodes = scan.episodes.filter((ep) => !excluded.has(resolveAnimePath(ep.filePath)));
     return episodes.length === scan.episodes.length ? scan : { ...scan, episodes };
+  }
+
+  /** Drop stale excluded episode paths whose parent directory exists on disk while the file itself is gone. */
+  function pruneStaleExcludedEpisodes(scopeDir?: string): void {
+    const cur = getExcludedEpisodePaths();
+    if (cur.size === 0) return;
+    const scopeAbs = scopeDir !== undefined ? resolveAnimePath(scopeDir) : undefined;
+    const scopePrefix = scopeAbs !== undefined ? (scopeAbs.endsWith(sep) ? scopeAbs : `${scopeAbs}${sep}`) : undefined;
+    let changed = false;
+    for (const p of [...cur]) {
+      if (scopeAbs !== undefined && p !== scopeAbs && !p.startsWith(scopePrefix!)) continue;
+      if (existsSync(dirname(p)) && !existsSync(p)) {
+        cur.delete(p);
+        changed = true;
+      }
+    }
+    if (changed) saveExcludedPathsFor(EXCLUDED_EPISODE_PATHS_KEY, cur);
+  }
+
+  /** Clear all episodes of a series atomically and remove their Kotori-managed subtitle directories. */
+  async function clearSeriesEpisodes(seriesId: Id): Promise<void> {
+    const existing = repos.episodes.listBySeries(seriesId);
+    if (existing.length === 0) return;
+    transaction(deps.db, () => {
+      for (const ep of existing) repos.episodes.remove(ep.id);
+      repos.series.refreshLastWatched(seriesId);
+    });
+    for (const ep of existing) {
+      cueCache.deleteWhere((k) => ep.subtitleTracks.some((t) => k.startsWith(`${t.id}|`)));
+      await deps.subtitles.removeEpisode(ep.id);
+    }
   }
 
   async function purgeSeriesRecord(series: AnimeSeries): Promise<void> {
@@ -451,10 +482,7 @@ export function createAnimeService(deps: AnimeServiceDeps): NodeAnimeService {
     }
     if (scan.episodes.length === 0) {
       if (options?.expectedSeriesId !== undefined) {
-        for (const id of repos.episodes.idsBySeries(options.expectedSeriesId)) {
-          repos.episodes.remove(id);
-        }
-        repos.series.refreshLastWatched(options.expectedSeriesId);
+        await clearSeriesEpisodes(options.expectedSeriesId);
         deps.emit({ type: 'library-changed', scope: 'anime' });
         return requireSeries(options.expectedSeriesId);
       }
@@ -532,6 +560,7 @@ export function createAnimeService(deps: AnimeServiceDeps): NodeAnimeService {
     for (const series of targets) {
       if (!repos.series.get(series.id) || isExcludedPath(series.sourcePath)) continue;
       if (!existsSync(series.sourcePath)) continue;
+      pruneStaleExcludedEpisodes(series.sourcePath);
       const rawScan = await scanAnimeFolder(series.sourcePath).catch(() => undefined);
       if (!rawScan) continue;
       const scan = filterExcludedEpisodes(rawScan);
@@ -552,9 +581,7 @@ export function createAnimeService(deps: AnimeServiceDeps): NodeAnimeService {
       if (!changed) continue;
       if (!repos.series.get(current.id) || isExcludedPath(current.sourcePath)) continue;
       if (scan.episodes.length === 0) {
-        for (const id of repos.episodes.idsBySeries(current.id)) {
-          repos.episodes.remove(id);
-        }
+        await clearSeriesEpisodes(current.id);
         deps.emit({ type: 'library-changed', scope: 'anime' });
       } else {
         sync(current.id, scan, current.title, current.addedAt, repos.series.coverPath(current.id));
@@ -836,39 +863,41 @@ export function createAnimeService(deps: AnimeServiceDeps): NodeAnimeService {
         const series = repos.series.get(ep.seriesId);
         const epFileAbs = resolveAnimePath(ep.filePath);
         const tracks = ep.subtitleTracks;
+        const videoDir = dirname(epFileAbs);
+        const targetVideoName = basename(epFileAbs);
+        const targetStem = fileStem(targetVideoName);
+        const targetEpNum = parseEpisodeName(targetVideoName).episode;
 
         // Capture video stat before deleting so we can also remove any compat-remux cache file.
         let compatCachePath: string | undefined;
         if (deleteFiles) {
           try {
-            const st = await lstat(epFileAbs);
+            const st = await stat(epFileAbs);
             if (st.isFile()) compatCachePath = compatCachePathFor(ep.filePath, st.size, st.mtimeMs);
           } catch {
             // Missing or unreadable file — ignore.
           }
         }
 
-        // Discover sibling sidecar subtitles matching this video's stem BEFORE deleting the video file.
+        // Collect all other sibling videos in `videoDir` (both on disk, including symlinks/excluded files, and in DB)
+        // and discover stem-matching sibling sidecar subtitles BEFORE deleting the video file.
+        const otherVideoNames = new Set<string>();
         const siblingSidecarsToDelete: string[] = [];
         if (deleteFiles) {
-          const videoDir = dirname(epFileAbs);
-          const targetVideoName = basename(epFileAbs);
-          const targetStem = fileStem(targetVideoName);
           try {
             const entries = await readdir(videoDir, { withFileTypes: true });
-            const otherVideoStems = new Set<string>();
             for (const entry of entries) {
-              if (!entry.isFile()) continue;
+              if (!entry.isFile() && !entry.isSymbolicLink()) continue;
               if (VIDEO_EXTENSIONS[extname(entry.name).toLowerCase()] === undefined) continue;
               const full = resolve(join(videoDir, entry.name));
               if (full === epFileAbs) continue;
-              otherVideoStems.add(fileStem(entry.name));
+              otherVideoNames.add(entry.name);
             }
             for (const sibling of repos.episodes.listBySeries(ep.seriesId)) {
               if (sibling.id === ep.id) continue;
               const sibAbs = resolveAnimePath(sibling.filePath);
               if (dirname(sibAbs) === videoDir && sibAbs !== epFileAbs) {
-                otherVideoStems.add(fileStem(basename(sibAbs)));
+                otherVideoNames.add(basename(sibAbs));
               }
             }
             for (const entry of entries) {
@@ -876,9 +905,10 @@ export function createAnimeService(deps: AnimeServiceDeps): NodeAnimeService {
               if (SUBTITLE_EXTENSIONS[extname(entry.name).toLowerCase()] === undefined) continue;
               const subStem = fileStem(entry.name);
               if (!stemMatches(subStem, targetStem)) continue;
-              const claimedByOther = [...otherVideoStems].some(
-                (otherStem) => stemMatches(subStem, otherStem) && otherStem.length >= targetStem.length,
-              );
+              const claimedByOther = [...otherVideoNames].some((otherName) => {
+                const otherStem = fileStem(otherName);
+                return stemMatches(subStem, otherStem) && otherStem.length >= targetStem.length;
+              });
               if (claimedByOther) continue;
               siblingSidecarsToDelete.push(resolve(join(videoDir, entry.name)));
             }
@@ -886,6 +916,29 @@ export function createAnimeService(deps: AnimeServiceDeps): NodeAnimeService {
             // Ignore unreadable directory.
           }
         }
+
+        const isSafeExternalSidecarForEpisode = (subPath: string, fromDbTrack: boolean): boolean => {
+          if (dirname(subPath) !== videoDir) return false;
+          const subName = basename(subPath);
+          const subStem = fileStem(subName);
+          if (stemMatches(subStem, targetStem)) {
+            const claimedByOther = [...otherVideoNames].some((otherName) => {
+              const otherStem = fileStem(otherName);
+              return stemMatches(subStem, otherStem) && otherStem.length >= targetStem.length;
+            });
+            return !claimedByOther;
+          }
+          if (fromDbTrack && targetEpNum !== undefined) {
+            const subEpNum = parseEpisodeName(subName).episode;
+            if (subEpNum === targetEpNum) {
+              const claimedByOther = [...otherVideoNames].some(
+                (otherName) => stemMatches(subStem, fileStem(otherName)) || parseEpisodeName(otherName).episode === subEpNum,
+              );
+              return !claimedByOther;
+            }
+          }
+          return false;
+        };
 
         // Persist exclusion before deleting DB rows when keeping files on disk so scans never resurrect it.
         if (!deleteFiles) {
@@ -902,47 +955,79 @@ export function createAnimeService(deps: AnimeServiceDeps): NodeAnimeService {
 
         cueCache.deleteWhere((k) => tracks.some((t) => k.startsWith(`${t.id}|`)));
 
-        // Collect remaining file paths referenced by OTHER episodes in DB.
-        const remainingTrackPaths = new Set(repos.tracks.listAllFilePaths().map((p) => resolve(p)));
-        const remainingEpisodePaths = new Set(repos.episodes.listAllFilePaths().map((p) => resolve(p)));
+        const deleteErrors: unknown[] = [];
+        const attemptDelete = async (targetPath: string): Promise<void> => {
+          try {
+            await safeDeleteFileOrSymlink(targetPath);
+          } catch (err) {
+            deleteErrors.push(err);
+          }
+        };
 
-        // Clean up Kotori-managed subtitle cache directory for this episode if no other episode references inside it.
-        const managedDir = resolve(deps.subtitles.dirFor(ep.id));
-        const managedPrefix = managedDir.endsWith(sep) ? managedDir : `${managedDir}${sep}`;
-        const managedReferencedElsewhere = [...remainingTrackPaths].some(
-          (p) => p === managedDir || p.startsWith(managedPrefix),
-        );
-        if (!managedReferencedElsewhere) {
-          await deps.subtitles.removeEpisode(ep.id);
-        } else {
-          for (const t of tracks) {
-            if (t.filePath && deps.subtitles.isManaged(t.filePath) && !remainingTrackPaths.has(resolve(t.filePath))) {
-              await safeDeleteRegularFile(t.filePath);
+        try {
+          // Collect remaining file paths referenced by OTHER episodes in DB.
+          const remainingTrackPaths = new Set(repos.tracks.listAllFilePaths().map((p) => resolve(p)));
+          const remainingEpisodePaths = new Set(repos.episodes.listAllFilePaths().map((p) => resolve(p)));
+
+          // Clean up Kotori-managed subtitle cache directory for this episode if no other episode references inside it.
+          const managedDir = resolve(deps.subtitles.dirFor(ep.id));
+          const managedPrefix = managedDir.endsWith(sep) ? managedDir : `${managedDir}${sep}`;
+          const managedReferencedElsewhere = [...remainingTrackPaths].some(
+            (p) => p === managedDir || p.startsWith(managedPrefix),
+          );
+          if (!managedReferencedElsewhere) {
+            await deps.subtitles.removeEpisode(ep.id).catch((err: unknown) => {
+              deleteErrors.push(err);
+            });
+          } else {
+            for (const t of tracks) {
+              if (t.filePath && deps.subtitles.isManaged(t.filePath) && !remainingTrackPaths.has(resolve(t.filePath))) {
+                await attemptDelete(t.filePath);
+              }
             }
           }
+
+          if (deleteFiles) {
+            if (!remainingEpisodePaths.has(epFileAbs)) {
+              await attemptDelete(epFileAbs);
+            }
+            if (compatCachePath) {
+              await attemptDelete(compatCachePath);
+            }
+            const subCandidates = new Set<string>();
+            for (const t of tracks) {
+              if (!t.filePath) continue;
+              const resolvedTrack = resolve(t.filePath);
+              if (deps.subtitles.isManaged(resolvedTrack) || isSafeExternalSidecarForEpisode(resolvedTrack, true)) {
+                subCandidates.add(resolvedTrack);
+              }
+            }
+            for (const p of siblingSidecarsToDelete) {
+              if (isSafeExternalSidecarForEpisode(p, false)) {
+                subCandidates.add(p);
+              }
+            }
+            for (const subPath of subCandidates) {
+              if (remainingTrackPaths.has(subPath)) continue;
+              await attemptDelete(subPath);
+            }
+
+            // If the video file still exists on disk (e.g. EACCES/EBUSY or non-regular target), exclude it so scans never resurrect it with wiped progress.
+            const videoStillExists = await lstat(epFileAbs).then(
+              () => true,
+              () => false,
+            );
+            if (videoStillExists) {
+              excludeEpisodePath(epFileAbs);
+            }
+          }
+        } finally {
+          deps.emit({ type: 'library-changed', scope: 'anime' });
         }
 
-        if (deleteFiles) {
-          if (!remainingEpisodePaths.has(epFileAbs)) {
-            await safeDeleteRegularFile(epFileAbs);
-          }
-          if (compatCachePath) {
-            await safeDeleteRegularFile(compatCachePath);
-          }
-          const subCandidates = new Set<string>();
-          for (const t of tracks) {
-            if (t.filePath) subCandidates.add(resolve(t.filePath));
-          }
-          for (const p of siblingSidecarsToDelete) {
-            subCandidates.add(p);
-          }
-          for (const subPath of subCandidates) {
-            if (remainingTrackPaths.has(subPath)) continue;
-            await safeDeleteRegularFile(subPath);
-          }
+        if (deleteErrors.length > 0) {
+          throw KotoriError.wrap(deleteErrors[0], 'io');
         }
-
-        deps.emit({ type: 'library-changed', scope: 'anime' });
       });
     },
     async rescanSeries(seriesId) {
