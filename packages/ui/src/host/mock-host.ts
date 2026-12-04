@@ -427,6 +427,35 @@ export function createMockPlatformHost(options: MockHostOptions = {}): MockPlatf
         for (const e of [...episodes.values()]) if (e.seriesId === seriesId) episodes.delete(e.id);
         emit({ type: 'library-changed', scope: 'anime' });
       },
+      async removeEpisode(episodeId, _deleteFiles) {
+        track('anime.removeEpisode');
+        await delay();
+        const ep = getEpisode(episodeId);
+        episodes.delete(episodeId);
+        for (const t of ep.subtitleTracks) tracks.delete(t.id);
+        const s = series.get(ep.seriesId);
+        if (s) {
+          const remaining = [...episodes.values()].filter((e) => e.seriesId === s.id);
+          const { lastWatchedEpisodeId: _lwId, lastWatchedAt: _lwAt, ...rest } = s;
+          let updated: AnimeSeries;
+          if (s.lastWatchedEpisodeId === episodeId) {
+            const latestWatched = remaining
+              .filter((e) => e.progress !== undefined)
+              .sort((a, b) => (b.progress?.updatedAt ?? 0) - (a.progress?.updatedAt ?? 0))[0];
+            updated = {
+              ...rest,
+              episodeCount: remaining.length,
+              ...(latestWatched?.progress
+                ? { lastWatchedEpisodeId: latestWatched.id, lastWatchedAt: latestWatched.progress.updatedAt }
+                : {}),
+            };
+          } else {
+            updated = { ...s, episodeCount: remaining.length };
+          }
+          series.set(s.id, updated);
+        }
+        emit({ type: 'library-changed', scope: 'anime' });
+      },
       async rescanSeries(seriesId) {
         await wait(latency * 2);
         const s = getSeries(seriesId);

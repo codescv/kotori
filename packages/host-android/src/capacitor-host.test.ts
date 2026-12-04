@@ -26,6 +26,7 @@ const ANIME_METHODS: Record<keyof AnimeApi, true> = {
   importSeries: true,
   updateSeries: true,
   removeSeries: true,
+  removeEpisode: true,
   rescanSeries: true,
   getCues: true,
   addSubtitleTrack: true,

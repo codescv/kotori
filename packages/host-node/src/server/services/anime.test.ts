@@ -1,10 +1,11 @@
-import { mkdtempSync } from 'node:fs';
-import { mkdir, rm, writeFile } from 'node:fs/promises';
+import { existsSync, mkdtempSync } from 'node:fs';
+import { mkdir, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { KotoriError, type HostEvent } from '@kotori/core';
 import type { TorrentEngine } from '../../downloads/torrent-engine';
+import { compatCachePathFor } from '../../media/compat-remux';
 import { createServerContext, type ServerContext } from '../context';
 import { createAnimeService } from './anime';
 
@@ -337,5 +338,170 @@ describe('NodeAnimeService — animeRoots folder detection, split consolidation 
     expect(nogiDef).toMatchObject({ language: 'ja', format: 'vtt', origin: 'external' });
     expect(nogiDef?.filePath).toBe(join(nogiMatrixDir, `${stem}.ja.vtt`));
     expect(nogiEp?.subtitleTracks.some((t) => t.language === 'zh-CN' && t.format === 'srt')).toBe(true);
+  });
+
+  it('removeEpisode(id, false) removes episode from DB without deleting files, prevents resurrection on rescan/sync, updates lastWatched, and allows re-import', async () => {
+    const showDir = join(dir, 'Videos', 'RemoveEpDbOnly');
+    await mkdir(showDir, { recursive: true });
+    const ep1Path = join(showDir, 'Show - 01.mp4');
+    const ep2Path = join(showDir, 'Show - 02.mp4');
+    const ep1Sub = join(showDir, 'Show - 01.ja.srt');
+    await writeFile(ep1Path, new Uint8Array(256));
+    await writeFile(ep2Path, new Uint8Array(256));
+    await writeFile(ep1Sub, '1\n00:00:01,000 --> 00:00:02,000\nこんにちは\n', 'utf8');
+
+    await ctx.host.settings.update({ library: { animeRoots: [showDir] } });
+    const [series] = await ctx.host.anime.listSeries();
+    expect(series?.episodeCount).toBe(2);
+
+    const [ep1, ep2] = await ctx.host.anime.listEpisodes(series!.id);
+    expect(ep1).toBeDefined();
+    expect(ep2).toBeDefined();
+
+    // Save progress on ep2 first, then ep1 (so ep1 is lastWatchedEpisodeId).
+    await ctx.host.anime.saveProgress(ep2!.id, { positionMs: 10_000, durationMs: 60_000, updatedAt: 1000 });
+    await ctx.host.anime.saveProgress(ep1!.id, { positionMs: 20_000, durationMs: 60_000, updatedAt: 2000 });
+    // Also add an imported subtitle track to verify managed subtitle cleanup.
+    const importedTrack = await ctx.host.anime.addSubtitleTrack(ep1!.id, {
+      fileName: 'extra.ja.srt',
+      content: '1\n00:00:01,000 --> 00:00:02,000\n追加\n',
+      language: 'ja',
+    });
+    expect(existsSync(importedTrack.filePath!)).toBe(true);
+
+    events.length = 0;
+    await ctx.host.anime.removeEpisode(ep1!.id, false);
+
+    // DB rows & progress cascaded, managed cache cleaned, parent series stays intact with updated stats.
+    await expect(ctx.host.anime.getEpisode(ep1!.id)).rejects.toMatchObject({ code: 'not-found' });
+    expect(existsSync(importedTrack.filePath!)).toBe(false);
+    expect(events).toContainEqual({ type: 'library-changed', scope: 'anime' });
+
+    // Local video and external sidecar stay untouched on disk.
+    expect(existsSync(ep1Path)).toBe(true);
+    expect(existsSync(ep1Sub)).toBe(true);
+
+    // Parent series refreshes lastWatchedEpisodeId to ep2 and updates episodeCount to 1.
+    const updatedSeries = await ctx.host.anime.getSeries(series!.id);
+    expect(updatedSeries.episodeCount).toBe(1);
+    expect(updatedSeries.lastWatchedEpisodeId).toBe(ep2!.id);
+    expect(updatedSeries.lastWatchedAt).toBe(1000);
+
+    // listEpisodes, listSeries, rescanSeries, and scanRoots must NOT resurrect ep1!
+    expect((await ctx.host.anime.listEpisodes(series!.id)).map((e) => e.id)).toEqual([ep2!.id]);
+    expect((await ctx.host.anime.listSeries())[0]?.episodeCount).toBe(1);
+    await ctx.host.anime.rescanSeries(series!.id);
+    expect((await ctx.host.anime.listEpisodes(series!.id)).map((e) => e.id)).toEqual([ep2!.id]);
+    await ctx.host.anime.scanRoots([showDir]);
+    expect((await ctx.host.anime.listEpisodes(series!.id)).map((e) => e.id)).toEqual([ep2!.id]);
+
+    // Deleting the last remaining episode keeps parent series intact with 0 episodes and clears lastWatched.
+    await ctx.host.anime.removeEpisode(ep2!.id, false);
+    const emptySeries = await ctx.host.anime.getSeries(series!.id);
+    expect(emptySeries.episodeCount).toBe(0);
+    expect(emptySeries.lastWatchedEpisodeId).toBeUndefined();
+    expect(emptySeries.lastWatchedAt).toBeUndefined();
+    expect(await ctx.host.anime.listEpisodes(series!.id)).toEqual([]);
+    await ctx.host.anime.rescanSeries(series!.id);
+    expect(await ctx.host.anime.listEpisodes(series!.id)).toEqual([]);
+
+    // Explicit importSeries unexcludes episodes inside the folder.
+    const reimported = await ctx.host.anime.importSeries({ path: showDir });
+    expect(reimported.episodeCount).toBe(2);
+    expect((await ctx.host.anime.listEpisodes(reimported.id)).map((e) => e.filePath).sort()).toEqual([ep1Path, ep2Path].sort());
+  });
+
+  it('removeEpisode(id, true) deletes video, sidecars, untracked stem-matched subs, managed subs & compat cache while protecting sibling episodes, shared subs & symlinks', async () => {
+    const showDir = join(dir, 'Videos', 'RemoveEpDeleteFiles');
+    await mkdir(showDir, { recursive: true });
+    // Prefix-collision test: "Show.mp4" vs "Show - 02.mp4" + "Show - 02.ja.srt".
+    const ep1Path = join(showDir, 'Show.mp4');
+    const ep1JaSub = join(showDir, 'Show.ja.srt');
+    const ep1EnSub = join(showDir, 'Show.en.ass');
+    const ep2Path = join(showDir, 'Show - 02.mp4');
+    const ep2JaSub = join(showDir, 'Show - 02.ja.srt');
+    const sharedSub = join(dir, 'shared-sub.srt');
+    const outsideSecret = join(dir, 'outside-secret.srt');
+    const symlinkSub = join(showDir, 'Show.symlink.srt');
+
+    const srtBody = '1\n00:00:01,000 --> 00:00:02,000\nテスト\n';
+    await writeFile(ep1Path, new Uint8Array(512));
+    await writeFile(ep1JaSub, srtBody, 'utf8');
+    await writeFile(ep1EnSub, '[Events]\nDialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,Test\n', 'utf8');
+    await writeFile(ep2Path, new Uint8Array(512));
+    await writeFile(ep2JaSub, srtBody, 'utf8');
+    await writeFile(sharedSub, srtBody, 'utf8');
+    await writeFile(outsideSecret, 'DO NOT DELETE', 'utf8');
+
+    const series = await ctx.host.anime.importSeries({ path: showDir });
+    const eps = await ctx.host.anime.listEpisodes(series.id);
+    const ep1 = eps.find((e) => e.filePath === ep1Path)!;
+    const ep2 = eps.find((e) => e.filePath === ep2Path)!;
+    expect(ep1).toBeDefined();
+    expect(ep2).toBeDefined();
+
+    // Add a DB track on BOTH ep1 and ep2 referencing the exact same sharedSub path (simulate shared track).
+    ctx.repos.tracks.upsert({
+      id: 'tr_shared_ep1',
+      episodeId: ep1.id,
+      origin: 'external',
+      format: 'srt',
+      label: 'Shared',
+      filePath: sharedSub,
+    });
+    ctx.repos.tracks.upsert({
+      id: 'tr_shared_ep2',
+      episodeId: ep2.id,
+      origin: 'external',
+      format: 'srt',
+      label: 'Shared',
+      filePath: sharedSub,
+    });
+
+    // Add an untracked stem-matching sidecar created after import (not yet in DB) + a symlink pointing outside.
+    const untrackedSidecar = join(showDir, 'Show.ja-orig.vtt');
+    await writeFile(untrackedSidecar, 'WEBVTT\n\n00:00:01.000 --> 00:00:02.000\n未追跡\n', 'utf8');
+    await symlink(outsideSecret, symlinkSub);
+
+    // Seed a compat-remux cache file for ep1.
+    const ep1Stat = await stat(ep1Path);
+    const compatCacheFile = compatCachePathFor(ep1Path, ep1Stat.size, ep1Stat.mtimeMs);
+    await mkdir(join(compatCacheFile, '..'), { recursive: true });
+    await writeFile(compatCacheFile, new Uint8Array(64));
+    expect(existsSync(compatCacheFile)).toBe(true);
+
+    // Add a managed imported track for ep1.
+    const managedTrack = await ctx.host.anime.addSubtitleTrack(ep1.id, {
+      fileName: 'imported.ja.srt',
+      content: srtBody,
+      language: 'ja',
+    });
+    expect(existsSync(managedTrack.filePath!)).toBe(true);
+
+    try {
+      await ctx.host.anime.removeEpisode(ep1.id, true);
+
+      // ep1 video, sidecars, untracked stem sidecar, managed track, and compat cache are all deleted.
+      expect(existsSync(ep1Path)).toBe(false);
+      expect(existsSync(ep1JaSub)).toBe(false);
+      expect(existsSync(ep1EnSub)).toBe(false);
+      expect(existsSync(untrackedSidecar)).toBe(false);
+      expect(existsSync(managedTrack.filePath!)).toBe(false);
+      expect(existsSync(compatCacheFile)).toBe(false);
+
+      // Sibling episode (whose stem starts with "Show"), shared subtitle, and symlink target MUST survive!
+      expect(existsSync(ep2Path)).toBe(true);
+      expect(existsSync(ep2JaSub)).toBe(true);
+      expect(existsSync(sharedSub)).toBe(true);
+      expect(existsSync(outsideSecret)).toBe(true);
+
+      const remainingEps = await ctx.host.anime.listEpisodes(series.id);
+      expect(remainingEps.map((e) => e.id)).toEqual([ep2.id]);
+    } finally {
+      await rm(compatCacheFile, { force: true }).catch(() => undefined);
+    }
+
+    // Deleting a non-existent episode rejects with not-found.
+    await expect(ctx.host.anime.removeEpisode('ep_missing', true)).rejects.toMatchObject({ code: 'not-found' });
   });
 });

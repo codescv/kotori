@@ -39,6 +39,7 @@ export const SAMPLE_ARGS: { readonly [K in RoutedMethodKey]: WireArgs<K> } = {
   'anime.importSeries': [{ path: '/tmp/anime', titleOverride: 'Show' }],
   'anime.updateSeries': ['sr_1', { title: 'Updated' }],
   'anime.removeSeries': ['sr_1', true],
+  'anime.removeEpisode': ['ep_1', true],
   'anime.rescanSeries': ['sr_1'],
   'anime.getCues': ['tr_1'],
   'anime.addSubtitleTrack': ['ep_1', { content: '1\n00:00:01,000 --> 00:00:02,000\nこんにちは\n', fileName: 'a.ja.srt', language: 'ja' }],

@@ -299,6 +299,15 @@ export const ROUTES: RouteTable = {
       return d === undefined ? [p(w, 'seriesId')] : [p(w, 'seriesId'), d];
     },
   },
+  'anime.removeEpisode': {
+    method: 'DELETE',
+    path: '/api/anime/episodes/:episodeId',
+    encode: (episodeId: Id, deleteFiles?: boolean) => req({ episodeId }, flag(deleteFiles)),
+    decode: (w) => {
+      const d = readFlag(w, 'deleteFiles');
+      return d === undefined ? [p(w, 'episodeId')] : [p(w, 'episodeId'), d];
+    },
+  },
   'anime.rescanSeries': {
     method: 'POST',
     path: '/api/anime/series/:seriesId/rescan',

@@ -1,11 +1,14 @@
 /** Series detail: Fushi-style hero with cover, synopsis & metadata, actions (edit · rescan · auto Jimaku · remove) and the episode list. */
 import { useEffect, useRef, useState } from 'react';
+import type { AnimeEpisode } from '@kotori/core';
 import { useRouteStore } from '../../app/routes';
 import { Button } from '../../components/m3/Button';
+import { Dialog } from '../../components/m3/Dialog';
 import { Icon } from '../../components/m3/Icon';
 import { IconButton } from '../../components/m3/IconButton';
 import { List, ListItem } from '../../components/m3/List';
 import { CircularProgress, LinearProgress } from '../../components/m3/Progress';
+import { Switch } from '../../components/m3/Switch';
 import { useHost } from '../../host/HostContext';
 import { useLocale, useT, type MessageKey } from '../../i18n';
 import { formatAnimeEpisodeTitle, formatAnimeSeriesTitle, formatClock } from '../../lib/cues';
@@ -38,11 +41,17 @@ export function SeriesDetail({ seriesId }: { readonly seriesId: string }) {
   const [dismissedSuggestion, setDismissedSuggestion] = useState(false);
   const [editOpen, setEditOpen] = useState(false);
   const [descExpanded, setDescExpanded] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<AnimeEpisode | undefined>();
+  const [deleteFiles, setDeleteFiles] = useState(false);
+  const [deletingEpisode, setDeletingEpisode] = useState(false);
   const removingRef = useRef(false);
 
   useEffect(() => {
     removingRef.current = false;
     setDismissedSuggestion(false);
+    setDeleteTarget(undefined);
+    setDeleteFiles(false);
+    setDeletingEpisode(false);
   }, [seriesId]);
 
   useEffect(() => {
@@ -132,6 +141,39 @@ export function SeriesDetail({ seriesId }: { readonly seriesId: string }) {
       showSnackbar(errMsg(e), { tone: 'error' });
     }
   };
+
+  const handleConfirmDeleteEpisode = async (): Promise<void> => {
+    if (!deleteTarget || deletingEpisode) return;
+    const target = deleteTarget;
+    const removeFiles = deleteFiles;
+    const epTitle = formatAnimeEpisodeTitle(target, displaySeriesTitle, t);
+    setDeletingEpisode(true);
+    try {
+      const cacheKey = `anime:${target.id}`;
+      useAiCacheStore.getState().cancel(cacheKey);
+      useAiCacheStore.getState().dismiss(cacheKey);
+      await host.anime.removeEpisode(target.id, removeFiles);
+      useAnimeStore.getState().forgetEpisode(seriesId, target.id);
+      useRouteStore.getState().pruneAnimeEpisode(target.id);
+      setDeleteTarget(undefined);
+      setDeleteFiles(false);
+      void useAnimeStore.getState().invalidate(host);
+      showSnackbar(
+        removeFiles
+          ? t('anime.episode.deletedWithFiles', { title: epTitle })
+          : t('anime.episode.deleted', { title: epTitle }),
+      );
+    } catch (e: unknown) {
+      showSnackbar(errMsg(e), { tone: 'error' });
+    } finally {
+      setDeletingEpisode(false);
+    }
+  };
+
+  const deleteTargetTitle = deleteTarget ? formatAnimeEpisodeTitle(deleteTarget, displaySeriesTitle, t) : '';
+  const deleteTargetSubFileCount = deleteTarget
+    ? deleteTarget.subtitleTracks.filter((tr) => Boolean(tr.filePath)).length
+    : 0;
 
   return (
     <div className="k-page">
@@ -245,9 +287,82 @@ export function SeriesDetail({ seriesId }: { readonly seriesId: string }) {
         </section>
       )}
       {series && <EditSeriesDialog open={editOpen} series={series} onClose={() => setEditOpen(false)} />}
+      <Dialog
+        open={deleteTarget !== undefined}
+        onClose={() => {
+          if (!deletingEpisode) {
+            setDeleteTarget(undefined);
+            setDeleteFiles(false);
+          }
+        }}
+        title={t('anime.episode.deleteTitle')}
+        icon="delete"
+        data-testid="delete-episode-dialog"
+        actions={
+          <>
+            <Button
+              variant="text"
+              disabled={deletingEpisode}
+              onClick={() => {
+                setDeleteTarget(undefined);
+                setDeleteFiles(false);
+              }}
+              data-testid="delete-episode-cancel-btn"
+            >
+              {t('common.cancel')}
+            </Button>
+            <Button
+              variant="filled"
+              icon="delete"
+              disabled={deletingEpisode}
+              onClick={() => void handleConfirmDeleteEpisode()}
+              data-testid="delete-episode-confirm-btn"
+            >
+              {deletingEpisode
+                ? t('anime.episode.deleting')
+                : deleteFiles
+                  ? t('anime.episode.deleteFilesConfirm')
+                  : t('common.delete')}
+            </Button>
+          </>
+        }
+      >
+        {deleteTarget && (
+          <div className="k-stack">
+            <div>
+              <div className="k-title-medium" lang="ja" data-testid="delete-episode-headline">
+                {deleteTargetTitle}
+              </div>
+              <div className="k-body-small k-muted" data-testid="delete-episode-filename">
+                {deleteTarget.fileName}
+              </div>
+            </div>
+            <Switch
+              checked={deleteFiles}
+              onChange={setDeleteFiles}
+              disabled={deletingEpisode}
+              label={t('anime.episode.deleteFilesLabel')}
+              {...(deleteFiles ? {} : { supportingText: t('anime.episode.deleteKeepFilesHint') })}
+            />
+            {deleteFiles && (
+              <p className="k-body-small k-error-text" role="alert" data-testid="delete-episode-warning">
+                {deleteTargetSubFileCount > 0
+                  ? t('anime.episode.deleteFilesWarningWithSubs', { count: deleteTargetSubFileCount })
+                  : t('anime.episode.deleteFilesWarningNoSubs')}
+              </p>
+            )}
+            {deletingEpisode && <LinearProgress />}
+          </div>
+        )}
+      </Dialog>
       {!episodes && (
         <div className="k-empty">
           <CircularProgress />
+        </div>
+      )}
+      {episodes && episodes.length === 0 && (
+        <div className="k-empty" data-testid="series-episodes-empty">
+          {t('anime.series.noEpisodes')}
         </div>
       )}
       <List>
@@ -281,7 +396,21 @@ export function SeriesDetail({ seriesId }: { readonly seriesId: string }) {
                 </>
               }
               trailing={<Icon name="play" />}
-              action={<CacheExplainButton target={episodeCacheTarget(ep)} variant="compact" data-testid={`episode-cache-explain-${ep.id}`} />}
+              action={
+                <span className="k-row" style={{ flexWrap: 'nowrap', gap: 4 }}>
+                  <CacheExplainButton target={episodeCacheTarget(ep)} variant="compact" data-testid={`episode-cache-explain-${ep.id}`} />
+                  <IconButton
+                    icon="delete"
+                    size="small"
+                    label={t('anime.episode.delete')}
+                    data-testid={`delete-episode-btn-${ep.id}`}
+                    onClick={() => {
+                      setDeleteTarget(ep);
+                      setDeleteFiles(false);
+                    }}
+                  />
+                </span>
+              }
             />
           );
         })}

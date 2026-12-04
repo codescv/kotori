@@ -49,6 +49,15 @@ const VIDEO_EXT: Readonly<Record<string, VideoContainer>> = {
 };
 const SUBTITLE_EXT: Readonly<Record<string, SubtitleFormat>> = { srt: 'srt', vtt: 'vtt', ass: 'ass', ssa: 'ass' };
 const CUE_CACHE_SIZE = 32;
+const EXCLUDED_EPISODE_PATHS_KEY = 'excluded_episode_paths';
+
+function stemMatches(subStem: string, videoStem: string): boolean {
+  const s = subStem.toLowerCase();
+  const v = videoStem.toLowerCase();
+  if (!s.startsWith(v)) return false;
+  const next = s.charAt(v.length);
+  return next === '' || /[.\s_\-[(（【]/.test(next);
+}
 
 export interface AddTrackFileOptions {
   readonly path: string;
@@ -164,6 +173,42 @@ export function createAnimeLibrary(ctx: HostContext, hooks: AnimeLibraryHooks): 
     return track;
   };
 
+  const getExcludedEpisodePaths = async (): Promise<Set<string>> => {
+    const raw = await db.get('settings', EXCLUDED_EPISODE_PATHS_KEY);
+    if (!Array.isArray(raw)) return new Set();
+    return new Set(raw.filter((x): x is string => typeof x === 'string' && x.length > 0));
+  };
+
+  const saveExcludedEpisodePaths = async (paths: ReadonlySet<string>): Promise<void> => {
+    await db.put('settings', [...paths], EXCLUDED_EPISODE_PATHS_KEY);
+  };
+
+  const excludeEpisodePath = async (filePath: string): Promise<void> => {
+    const cur = await getExcludedEpisodePaths();
+    if (!cur.has(filePath)) {
+      cur.add(filePath);
+      await saveExcludedEpisodePaths(cur);
+    }
+  };
+
+  const unexcludeEpisodePath = async (rootOrFilePath: string): Promise<void> => {
+    const cur = await getExcludedEpisodePaths();
+    let changed = false;
+    for (const p of [...cur]) {
+      if (isWithin(p, rootOrFilePath)) {
+        cur.delete(p);
+        changed = true;
+      }
+    }
+    if (changed) await saveExcludedEpisodePaths(cur);
+  };
+
+  const safeRemoveFile = async (filePath: string): Promise<void> => {
+    const st = await deps.fs.stat(filePath).catch(() => undefined);
+    if (!st || st.kind !== 'file') return;
+    await deps.fs.remove(filePath);
+  };
+
   const tracksOf = async (episodeId: string): Promise<StoredTrack[]> => {
     const tracks = await db.getAllFromIndex('tracks', 'byEpisode', episodeId);
     return tracks.sort((a, b) => Number(b.isDefault) - Number(a.isDefault) || compareNatural(a.label, b.label));
@@ -216,8 +261,30 @@ export function createAnimeLibrary(ctx: HostContext, hooks: AnimeLibraryHooks): 
     anilistId?: number,
     coverUrl?: string,
   ): Promise<AnimeSeries> => {
-    const scan = await scanMedia(sourcePath);
-    if (scan.videos.length === 0) throw new KotoriError('invalid-argument', `no video files found in ${sourcePath}`);
+    const rawScan = await scanMedia(sourcePath);
+    const excluded = await getExcludedEpisodePaths();
+    const scan: MediaScan =
+      excluded.size === 0
+        ? rawScan
+        : { ...rawScan, videos: rawScan.videos.filter((v) => !excluded.has(v.path)) };
+    if (scan.videos.length === 0) {
+      if (existing !== undefined) {
+        const oldEpisodes = await db.getAllFromIndex('episodes', 'bySeries', existing.id);
+        const oldTracks = (await Promise.all(oldEpisodes.map((e) => db.getAllFromIndex('tracks', 'byEpisode', e.id)))).flat();
+        const { lastWatchedEpisodeId: _lwId, lastWatchedAt: _lwAt, ...restSeries } = existing;
+        const updatedSeries: StoredSeries = { ...restSeries, episodeCount: 0 };
+        const tx = db.transaction(['series', 'episodes', 'tracks'], 'readwrite');
+        await Promise.all([
+          tx.objectStore('series').put(updatedSeries),
+          ...oldEpisodes.map((e) => tx.objectStore('episodes').delete(e.id)),
+          ...oldTracks.map((t) => tx.objectStore('tracks').delete(t.id)),
+        ]);
+        await tx.done;
+        ctx.emit({ type: 'library-changed', scope: 'anime' });
+        return updatedSeries;
+      }
+      throw new KotoriError('invalid-argument', `no video files found in ${sourcePath}`);
+    }
     const seriesId = existing?.id ?? stableId('ser', sourcePath);
     const now = deps.now();
     const preferred = ctx.settings.current().anime.preferredSubtitleLanguages;
@@ -358,8 +425,13 @@ export function createAnimeLibrary(ctx: HostContext, hooks: AnimeLibraryHooks): 
     for (const series of targets) {
       const rootStat = await deps.fs.stat(series.sourcePath).catch(() => undefined);
       if (!rootStat) continue;
-      const scan = await scanMedia(series.sourcePath).catch(() => undefined);
-      if (!scan) continue;
+      const rawScan = await scanMedia(series.sourcePath).catch(() => undefined);
+      if (!rawScan) continue;
+      const excluded = await getExcludedEpisodePaths();
+      const scan: MediaScan =
+        excluded.size === 0
+          ? rawScan
+          : { ...rawScan, videos: rawScan.videos.filter((v) => !excluded.has(v.path)) };
       const oldEpisodes = (await db.getAllFromIndex('episodes', 'bySeries', series.id)).sort(sortEpisodes);
       const oldTracks = (
         await Promise.all(oldEpisodes.map((e) => db.getAllFromIndex('tracks', 'byEpisode', e.id)))
@@ -472,6 +544,7 @@ export function createAnimeLibrary(ctx: HostContext, hooks: AnimeLibraryHooks): 
     },
     async importSeries(request) {
       if (request.path === '') throw new KotoriError('invalid-argument', 'path is required');
+      await unexcludeEpisodePath(request.path);
       const existing = await db.get('series', stableId('ser', request.path));
       return scanSeries(request.path, request.titleOverride, existing, request.anilistId, request.coverUrl);
     },
@@ -513,6 +586,114 @@ export function createAnimeLibrary(ctx: HostContext, hooks: AnimeLibraryHooks): 
         if (deleteFiles) await deps.fs.remove(e.filePath);
       }
       if (deleteFiles) for (const t of tracks) if (t.origin === 'external' && t.filePath !== undefined) await deps.fs.remove(t.filePath);
+      ctx.emit({ type: 'library-changed', scope: 'anime' });
+    },
+    async removeEpisode(episodeId, deleteFiles = false) {
+      const episode = await requireEpisode(episodeId);
+      await progress.flushKey(episodeId);
+      const tracks = await db.getAllFromIndex('tracks', 'byEpisode', episodeId);
+      const series = await db.get('series', episode.seriesId);
+      const siblingEpisodes = await db.getAllFromIndex('episodes', 'bySeries', episode.seriesId);
+      const remainingSeriesEpisodes = siblingEpisodes.filter((e) => e.id !== episodeId);
+
+      // Discover sibling sidecar subtitles matching this video's stem BEFORE deleting the video file.
+      const siblingSidecarsToDelete: string[] = [];
+      if (deleteFiles) {
+        const videoDir = dirname(episode.filePath);
+        const targetStem = stem(episode.fileName);
+        const dirEntries = await deps.fs.readdir(videoDir).catch(() => [] as readonly FsEntry[]);
+        const otherVideoStems = new Set<string>();
+        for (const entry of dirEntries) {
+          if (entry.kind === 'file' && isVideo(entry.name) && entry.path !== episode.filePath) {
+            otherVideoStems.add(stem(entry.name));
+          }
+        }
+        for (const sib of remainingSeriesEpisodes) {
+          if (dirname(sib.filePath) === videoDir && sib.filePath !== episode.filePath) {
+            otherVideoStems.add(stem(sib.fileName));
+          }
+        }
+        for (const entry of dirEntries) {
+          if (entry.kind !== 'file' || !isSubtitle(entry.name)) continue;
+          const subStem = stem(entry.name);
+          if (!stemMatches(subStem, targetStem)) continue;
+          const claimedByOther = [...otherVideoStems].some(
+            (otherStem) => stemMatches(subStem, otherStem) && otherStem.length >= targetStem.length,
+          );
+          if (claimedByOther) continue;
+          siblingSidecarsToDelete.push(entry.path);
+        }
+      }
+
+      if (!deleteFiles) {
+        await excludeEpisodePath(episode.filePath);
+      }
+
+      const tx = db.transaction(['series', 'episodes', 'tracks'], 'readwrite');
+      const ops: Promise<unknown>[] = [
+        tx.objectStore('episodes').delete(episodeId),
+        ...tracks.map((t) => tx.objectStore('tracks').delete(t.id)),
+      ];
+      if (series) {
+        const { lastWatchedEpisodeId: _lwId, lastWatchedAt: _lwAt, ...restSeries } = series;
+        let nextSeries: StoredSeries;
+        if (series.lastWatchedEpisodeId === episodeId) {
+          const latestWatched = remainingSeriesEpisodes
+            .filter((e) => e.progress !== undefined)
+            .sort((a, b) => (b.progress?.updatedAt ?? 0) - (a.progress?.updatedAt ?? 0))[0];
+          nextSeries = {
+            ...restSeries,
+            episodeCount: remainingSeriesEpisodes.length,
+            ...(latestWatched?.progress
+              ? { lastWatchedEpisodeId: latestWatched.id, lastWatchedAt: latestWatched.progress.updatedAt }
+              : {}),
+          };
+        } else {
+          nextSeries = { ...series, episodeCount: remainingSeriesEpisodes.length };
+        }
+        ops.push(tx.objectStore('series').put(nextSeries));
+      }
+      await Promise.all(ops);
+      await tx.done;
+
+      for (const t of tracks) cueCache.delete(t.id);
+
+      const remainingAllTracks = await db.getAll('tracks');
+      const referencedTrackPaths = new Set(
+        remainingAllTracks.map((t) => t.filePath).filter((p): p is string => p !== undefined),
+      );
+      const remainingAllEpisodes = await db.getAll('episodes');
+      const referencedEpisodePaths = new Set(remainingAllEpisodes.map((e) => e.filePath));
+
+      const managedDir = joinPath(dirs.subtitles, episodeId);
+      const managedReferencedElsewhere = [...referencedTrackPaths].some((p) => isWithin(p, managedDir));
+      if (!managedReferencedElsewhere) {
+        await deps.fs.remove(managedDir);
+      } else {
+        for (const t of tracks) {
+          if (t.filePath !== undefined && isWithin(t.filePath, managedDir) && !referencedTrackPaths.has(t.filePath)) {
+            await safeRemoveFile(t.filePath);
+          }
+        }
+      }
+
+      if (deleteFiles) {
+        if (!referencedEpisodePaths.has(episode.filePath)) {
+          await safeRemoveFile(episode.filePath);
+        }
+        const subCandidates = new Set<string>();
+        for (const t of tracks) {
+          if (t.filePath !== undefined) subCandidates.add(t.filePath);
+        }
+        for (const p of siblingSidecarsToDelete) {
+          subCandidates.add(p);
+        }
+        for (const subPath of subCandidates) {
+          if (referencedTrackPaths.has(subPath)) continue;
+          await safeRemoveFile(subPath);
+        }
+      }
+
       ctx.emit({ type: 'library-changed', scope: 'anime' });
     },
     async rescanSeries(seriesId) {

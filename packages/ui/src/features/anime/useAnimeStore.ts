@@ -14,6 +14,8 @@ export interface AnimeState {
   loadEpisodes(host: PlatformHost, seriesId: Id): Promise<void>;
   /** Immediately evict a removed series from cached `series` and `episodes` without firing 404 requests. */
   forgetSeries(seriesId: Id): void;
+  /** Immediately evict a removed episode from cached `episodes` and update its parent series count. */
+  forgetEpisode(seriesId: Id, episodeId: Id): void;
   /** Drop caches and reload what is currently displayed. */
   invalidate(host: PlatformHost): Promise<void>;
   reset(): void;
@@ -60,6 +62,28 @@ export const useAnimeStore = create<AnimeState>()((set, get) => ({
       return {
         episodes: restEpisodes,
         series: s.series ? s.series.filter((item) => item.id !== seriesId) : s.series,
+        error: undefined,
+      };
+    });
+  },
+  forgetEpisode(seriesId, episodeId) {
+    set((s) => {
+      const existing = s.episodes[seriesId];
+      const nextList = existing ? existing.filter((ep) => ep.id !== episodeId) : undefined;
+      const nextSeries = s.series
+        ? s.series.map((item) => {
+            if (item.id !== seriesId) return item;
+            const episodeCount = nextList ? nextList.length : Math.max(0, item.episodeCount - 1);
+            if (item.lastWatchedEpisodeId === episodeId) {
+              const { lastWatchedEpisodeId: _lwId, lastWatchedAt: _lwAt, ...rest } = item;
+              return { ...rest, episodeCount };
+            }
+            return { ...item, episodeCount };
+          })
+        : s.series;
+      return {
+        episodes: nextList ? { ...s.episodes, [seriesId]: nextList } : s.episodes,
+        series: nextSeries,
         error: undefined,
       };
     });

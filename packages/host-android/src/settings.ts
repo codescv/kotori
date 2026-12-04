@@ -119,7 +119,7 @@ export function stripLegacySettingsKeys<T>(raw: T): T {
 
 /** Load persisted settings (merged over defaults so new fields get defaults). */
 export async function createSettingsStore(db: KotoriDb, defaults: AppSettings, emit: (event: HostEvent) => void): Promise<SettingsStore> {
-  const stored = await db.get('settings', SETTINGS_KEY);
+  const stored = (await db.get('settings', SETTINGS_KEY)) as AppSettings | undefined;
   let current = stored === undefined ? defaults : mergeSettings(defaults, stripLegacySettingsKeys(stored));
   return {
     current: () => current,

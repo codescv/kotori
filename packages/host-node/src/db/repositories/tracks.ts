@@ -100,4 +100,9 @@ export class TrackRepository {
   hasDefault(episodeId: Id): boolean {
     return one(this.db, 'SELECT 1 AS x FROM subtitle_tracks WHERE episode_id = ? AND is_default = 1', episodeId) !== undefined;
   }
+
+  /** Distinct non-null `file_path` values across all remaining subtitle tracks. */
+  listAllFilePaths(): string[] {
+    return all(this.db, 'SELECT DISTINCT file_path FROM subtitle_tracks WHERE file_path IS NOT NULL').map((r) => String(r['file_path']));
+  }
 }

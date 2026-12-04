@@ -36,8 +36,8 @@ describe('route table', () => {
     const routed = new Set<string>(ROUTE_KEYS);
     const clientOnly = new Set<string>(CLIENT_ONLY_METHODS);
     for (const key of hostMethodKeys()) expect(routed.has(key) || clientOnly.has(key), key).toBe(true);
-    // 59 routed methods = 3 settings + 16 anime + 10 manga + 10 ai + 12 downloads + 2 files + 6 dict.
-    expect(ROUTE_KEYS).toHaveLength(59);
+    // 60 routed methods = 3 settings + 17 anime + 10 manga + 10 ai + 12 downloads + 2 files + 6 dict.
+    expect(ROUTE_KEYS).toHaveLength(60);
     for (const key of ROUTE_KEYS) expect(hostMethodKeys()).toContain(key);
   });
 
@@ -83,6 +83,12 @@ describe('route table', () => {
   it('maps optional arguments to query flags', () => {
     expect(ROUTES['anime.removeSeries'].encode('s1', true).query).toEqual({ deleteFiles: '1' });
     expect(ROUTES['anime.removeSeries'].encode('s1').query).toEqual({});
+    expect(ROUTES['anime.removeEpisode'].encode('ep1', true).query).toEqual({ deleteFiles: '1' });
+    expect(ROUTES['anime.removeEpisode'].encode('ep1', false).query).toEqual({ deleteFiles: '0' });
+    expect(ROUTES['anime.removeEpisode'].encode('ep1').query).toEqual({});
+    expect(ROUTES['anime.removeEpisode'].decode({ params: { episodeId: 'ep1' }, query: { deleteFiles: '1' } })).toEqual(['ep1', true]);
+    expect(ROUTES['anime.removeEpisode'].decode({ params: { episodeId: 'ep1' }, query: { deleteFiles: '0' } })).toEqual(['ep1', false]);
+    expect(ROUTES['anime.removeEpisode'].decode({ params: { episodeId: 'ep1' }, query: {} })).toEqual(['ep1']);
     expect(ROUTES['downloads.listJimakuFiles'].encode(3, 7).query).toEqual({ episode: '7' });
     expect(ROUTES['manga.setReadingMode'].encode('v', undefined).body).toEqual({ mode: null });
   });

@@ -1439,6 +1439,7 @@ export interface AnimeApi {
   importSeries(request: AnimeImportRequest): Promise<AnimeSeries>;
   updateSeries(seriesId: Id, patch: AnimeSeriesUpdatePatch): Promise<AnimeSeries>;
   removeSeries(seriesId: Id, deleteFiles?: boolean): Promise<void>;
+  removeEpisode(episodeId: Id, deleteFiles?: boolean): Promise<void>;
   /** Re-scan the series folder for new episodes / sidecar subtitles. */
   rescanSeries(seriesId: Id): Promise<AnimeSeries>;
   /** Parsed, delay-adjusted cues for a track (host caches parse results). */

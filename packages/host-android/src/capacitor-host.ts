@@ -109,6 +109,7 @@ export async function createCapacitorPlatformHost(overrides: Partial<CapacitorHo
     importSeries: (request) => animeLib.importSeries(request),
     updateSeries: (id, patch) => animeLib.updateSeries(id, patch),
     removeSeries: (id, deleteFiles) => animeLib.removeSeries(id, deleteFiles),
+    removeEpisode: (id, deleteFiles) => animeLib.removeEpisode(id, deleteFiles),
     rescanSeries: (id) => animeLib.rescanSeries(id),
     getCues: (trackId) => animeLib.getCues(trackId),
     addSubtitleTrack: (episodeId, input) => animeLib.addSubtitleTrack(episodeId, input),
