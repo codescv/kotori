@@ -121,6 +121,25 @@ export class SeriesRepository {
     run(this.db, 'UPDATE anime_series SET last_watched_episode_id = ?, last_watched_at = ? WHERE id = ?', episodeId, at, id);
   }
 
+  /** Recompute `last_watched_episode_id` / `last_watched_at` from remaining watched episodes (or clear if none). */
+  refreshLastWatched(id: Id): void {
+    const latest = one(
+      this.db,
+      `SELECT e.id, p.updated_at
+       FROM anime_episodes e
+       JOIN playback_progress p ON p.episode_id = e.id
+       WHERE e.series_id = ?
+       ORDER BY p.updated_at DESC
+       LIMIT 1`,
+      id,
+    );
+    if (latest) {
+      run(this.db, 'UPDATE anime_series SET last_watched_episode_id = ?, last_watched_at = ? WHERE id = ?', String(latest['id']), num(latest['updated_at']), id);
+    } else {
+      run(this.db, 'UPDATE anime_series SET last_watched_episode_id = NULL, last_watched_at = NULL WHERE id = ?', id);
+    }
+  }
+
   remove(id: Id): boolean {
     return run(this.db, 'DELETE FROM anime_series WHERE id = ?', id).changes > 0;
   }

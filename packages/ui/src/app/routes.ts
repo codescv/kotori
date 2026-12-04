@@ -52,6 +52,8 @@ export interface RouteState extends RouteSnapshot {
   toggleReaderImmersive(): void;
   /** Strip any active view or history entries referencing a deleted anime series. */
   pruneAnimeSeries(seriesId: Id): void;
+  /** Strip any active player view or history entries referencing a deleted episode. */
+  pruneAnimeEpisode(episodeId: Id): void;
   /** Unwinds one navigation level; returns `true` if handled or `false` if already at root. */
   goBack(): boolean;
   reset(): void;
@@ -75,6 +77,9 @@ const sameAnimeView = (a: AnimeView, b: AnimeView): boolean => {
 
 const referencesAnimeSeries = (view: AnimeView, seriesId: Id): boolean =>
   (view.kind === 'series' || view.kind === 'player') && view.seriesId === seriesId;
+
+const referencesAnimeEpisode = (view: AnimeView, episodeId: Id): boolean =>
+  view.kind === 'player' && view.episodeId === episodeId;
 
 const sameMangaView = (a: MangaView, b: MangaView): boolean => {
   if (a.kind !== b.kind) return false;
@@ -228,6 +233,37 @@ export const useRouteStore = create<RouteState>()((set, get) => ({
         const normalized: RouteSnapshot = referencesAnimeSeries(snap.anime, seriesId)
           ? { ...snap, anime: { kind: 'library' } }
           : snap;
+        const prev = cleaned[cleaned.length - 1];
+        if (prev && sameSnapshot(prev, normalized)) continue;
+        cleaned.push(normalized);
+      }
+      const currentSnap: RouteSnapshot = {
+        tab: s.tab,
+        anime: nextAnime,
+        manga: s.manga,
+        downloadsTab: s.downloadsTab,
+      };
+      while (cleaned.length > 0 && sameSnapshot(cleaned[cleaned.length - 1]!, currentSnap)) {
+        cleaned.pop();
+      }
+      return {
+        anime: nextAnime,
+        history: cleaned,
+      };
+    }),
+  pruneAnimeEpisode: (episodeId) =>
+    set((s) => {
+      const nextAnime: AnimeView =
+        s.anime.kind === 'player' && s.anime.episodeId === episodeId
+          ? { kind: 'series', seriesId: s.anime.seriesId }
+          : s.anime;
+      const cleaned: RouteSnapshot[] = [];
+      for (const snap of s.history) {
+        if (snap.tab === 'anime' && referencesAnimeEpisode(snap.anime, episodeId)) continue;
+        const normalized: RouteSnapshot =
+          snap.anime.kind === 'player' && snap.anime.episodeId === episodeId
+            ? { ...snap, anime: { kind: 'series', seriesId: snap.anime.seriesId } }
+            : snap;
         const prev = cleaned[cleaned.length - 1];
         if (prev && sameSnapshot(prev, normalized)) continue;
         cleaned.push(normalized);

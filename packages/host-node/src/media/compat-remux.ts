@@ -43,9 +43,17 @@ export function wantsCompatRemux(filePath: string, requestUrl: string, userAgent
   return APPLE_INCOMPATIBLE_CONTAINERS.has(extname(filePath).toLowerCase()) && isAppleWebKitUserAgent(userAgent);
 }
 
+/** Default directory for compat-remux cached `.mp4` files. */
+export const DEFAULT_COMPAT_CACHE_DIR = join(tmpdir(), 'kotori-media-cache');
+
 /** Stable cache key for a specific revision of a source file. */
 export function compatCacheKey(filePath: string, size: number, mtimeMs: number): string {
   return createHash('sha256').update(`${filePath}\0${size}\0${mtimeMs}`).digest('hex').slice(0, 32);
+}
+
+/** Absolute path of the compat-remux cached `.mp4` for `(filePath, size, mtimeMs)`. */
+export function compatCachePathFor(filePath: string, size: number, mtimeMs: number, cacheDir: string = DEFAULT_COMPAT_CACHE_DIR): string {
+  return join(cacheDir, `${compatCacheKey(filePath, size, mtimeMs)}.mp4`);
 }
 
 export type RemuxVideoMode = { readonly kind: 'copy'; readonly hvc1: boolean } | { readonly kind: 'transcode' };

@@ -116,6 +116,7 @@ export const createRestPlatformHost: CreateRestPlatformHost = (options = {}) => 
       importSeries: (request) => call('anime.importSeries', request),
       updateSeries: (id, patch) => call('anime.updateSeries', id, patch),
       removeSeries: (id, deleteFiles) => (deleteFiles === undefined ? call('anime.removeSeries', id) : call('anime.removeSeries', id, deleteFiles)),
+      removeEpisode: (id, deleteFiles) => (deleteFiles === undefined ? call('anime.removeEpisode', id) : call('anime.removeEpisode', id, deleteFiles)),
       rescanSeries: (id) => call('anime.rescanSeries', id),
       getCues: (trackId) => call('anime.getCues', trackId),
       addSubtitleTrack: (episodeId, input) => call('anime.addSubtitleTrack', episodeId, input),

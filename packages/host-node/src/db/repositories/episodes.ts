@@ -89,6 +89,11 @@ export class EpisodeRepository {
     return run(this.db, 'DELETE FROM anime_episodes WHERE id = ?', id).changes > 0;
   }
 
+  /** Distinct `file_path` values across all remaining episodes. */
+  listAllFilePaths(): string[] {
+    return all(this.db, 'SELECT DISTINCT file_path FROM anime_episodes').map((r) => String(r['file_path']));
+  }
+
   saveProgress(id: Id, progress: PlaybackProgress): void {
     run(
       this.db,

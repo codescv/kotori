@@ -44,7 +44,7 @@ export interface StoredThread {
 }
 
 export interface KotoriDbSchema extends DBSchema {
-  settings: { key: string; value: AppSettings };
+  settings: { key: string; value: AppSettings | readonly string[] };
   series: { key: string; value: StoredSeries };
   episodes: { key: string; value: StoredEpisode; indexes: { bySeries: string } };
   tracks: { key: string; value: StoredTrack; indexes: { byEpisode: string } };
