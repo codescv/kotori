@@ -7,10 +7,30 @@
 import { existsSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { DEFAULT_PORT, type ServerOptions } from './index';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { runSelfUpdate } from '../cli/self-update';
+import { DEFAULT_PORT, KOTORI_VERSION, type ServerOptions } from './index';
 import { startServer } from './start';
 import { systemOpener } from './services/downloads';
+
+export function formatHelp(): string {
+  return [
+    `kotori ${KOTORI_VERSION}`,
+    '',
+    'Usage:',
+    '  kotori [options]',
+    '  kotori self-update [--check] [--force] [--version <vX.Y.Z>]',
+    '',
+    'Options:',
+    '  --app, --new-browser  Open in a standalone Chromium/Edge app window',
+    `  --port <n>            Port to listen on (default: ${DEFAULT_PORT}, or KOTORI_PORT)`,
+    '  --host <addr>         Host interface to bind (default: 127.0.0.1)',
+    '  --data-dir <dir>      Data directory (default: ~/.kotori, or KOTORI_DATA_DIR)',
+    '  --no-open             Start the server without opening a browser',
+    '  -v, --version         Print version and exit',
+    '  -h, --help            Show this help message and exit',
+  ].join('\n');
+}
 
 export function parseArgs(argv: readonly string[]): ServerOptions & { readonly dev: boolean; readonly newBrowser: boolean } {
   const get = (flag: string): string | undefined => {
@@ -85,6 +105,20 @@ export async function openBrowser(url: string, dataDir: string, newBrowser = fal
 }
 
 export async function main(argv: readonly string[] = process.argv.slice(2)): Promise<void> {
+  const first = argv[0];
+  if (first === 'self-update' || first === 'update') {
+    await runSelfUpdate(argv.slice(1));
+    return;
+  }
+  if (argv.includes('--version') || argv.includes('-v')) {
+    console.log(`kotori ${KOTORI_VERSION}`);
+    return;
+  }
+  if (argv.includes('--help') || argv.includes('-h')) {
+    console.log(formatHelp());
+    return;
+  }
+
   const options = parseArgs(argv);
   const server = await startServer(options);
   console.log(`[kotori] listening on ${server.url} (data: ${options.dataDir})`);
@@ -105,7 +139,7 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
 }
 
 /** Run when executed directly (tsx / bundled `dist/server.mjs` via `bin/kotori.mjs`). */
-const entry = process.argv[1] ? new URL(`file://${process.argv[1]}`).href : '';
+const entry = process.argv[1] ? pathToFileURL(process.argv[1]).href : '';
 const isBundle = import.meta.url.endsWith('/dist/server.mjs');
 if (isBundle || import.meta.url === entry || entry.endsWith('/src/server/main.ts')) {
   main().catch((error: unknown) => {

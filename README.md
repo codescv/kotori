@@ -86,24 +86,45 @@ flowchart LR
 
 ## macOS / Linux 快速开始
 
+只需本机已安装 **Node.js ≥ 22.13**，**无需 pnpm、无需克隆仓库、无需任何编译工具链**，一行命令即可安装：
+
 ```bash
-git clone <repo-url> kotori && cd kotori
+curl -LsSf https://raw.githubusercontent.com/codescv/kotori/main/install.sh | sh
+```
+
+安装完成后即可直接使用 `kotori` 命令：
+
+```bash
+kotori                     # 启动服务并在默认浏览器中打开（http://127.0.0.1:7865）
+kotori --app               # 以 Chrome / Chromium / Edge / Brave 独立窗口打开
+kotori self-update         # 检查并自动升级到最新发行版（不触碰 ~/.kotori 数据目录）
+kotori --version           # 查看当前版本号
+```
+
+启动后服务只监听 `http://127.0.0.1:7865`（本机工具，无鉴权），并自动打开界面：
+
+- 默认调用 `open`（macOS）/ `xdg-open`（Linux）在默认浏览器中打开；
+- 加 `--app`（或 `--new-browser`）会在检测到 Chrome / Chromium / Edge / Brave 时以 `--app=` **独立窗口**打开（使用 `~/.kotori/chrome-profile` 独立配置）；
+- 加 `--no-open` 则不打开浏览器，手动访问上述地址即可。
+
+首次使用请到 **⚙️ 设置** 填写 AI 凭据（见[配置 Gemini Flash](#配置-gemini-flash)），再到 **🎬 动漫** / **📖 漫画** 通过路径浏览器导入本地文件夹。
+
+> [!NOTE]
+> Node 22 首次加载 `node:sqlite` 会打印 `ExperimentalWarning: SQLite is an experimental feature`；`bin/kotori.mjs` 只过滤这一条警告，其他警告照常输出。
+
+### 从源码构建 / 开发
+
+如果你希望从源码运行或参与开发（需要 pnpm ≥ 10.34.5）：
+
+```bash
+git clone https://github.com/codescv/kotori.git kotori && cd kotori
 pnpm --version             # 需 pnpm >= 10.34.5（默认使用本机最新 pnpm）
 pnpm install               # 不会编译任何原生插件
 pnpm build                 # 构建 Web UI（dist/web）+ 服务端单文件包（dist/server.mjs）
 node packages/host-node/bin/kotori.mjs
 ```
 
-启动后服务只监听 `http://127.0.0.1:7865`（本机工具，无鉴权），并自动打开界面：
-
-- 若检测到 Chrome / Chromium / Edge / Brave，会以 `--app=` **独立窗口**打开（使用 `~/.kotori/chrome-profile` 独立配置）；
-- 否则调用 `open`（macOS）/ `xdg-open`（Linux）在默认浏览器中打开；
-- 加 `--no-open` 则不打开浏览器，手动访问上述地址即可。
-
-也可以用 `pnpm start:node` 代替最后一行。首次使用请到 **⚙️ 设置** 填写 AI 凭据（见[配置 Gemini Flash](#配置-gemini-flash)），再到 **🎬 动漫** / **📖 漫画** 通过路径浏览器导入本地文件夹。
-
-> [!NOTE]
-> Node 22 首次加载 `node:sqlite` 会打印 `ExperimentalWarning: SQLite is an experimental feature`；`bin/kotori.mjs` 只过滤这一条警告，其他警告照常输出。
+也可以用 `pnpm start:node`（或 `pnpm start:app`）代替最后一行。
 
 ### 视频格式说明
 
