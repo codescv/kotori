@@ -21,7 +21,6 @@
     "start:app": "pnpm --filter @kotori/host-node start:app",
     "start:new": "pnpm --filter @kotori/host-node start:app",
     "bump:version": "node scripts/bump-version.mjs",
-    "package:desktop": "node scripts/package-desktop.mjs",
     "build:apk": "pnpm --filter @kotori/host-android build:apk",
     "build:apk:ci": "pnpm --filter @kotori/host-android build:apk:ci",
     "dev:ui": "pnpm --filter @kotori/ui dev",

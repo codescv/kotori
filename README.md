@@ -76,8 +76,7 @@ flowchart LR
 
 | 用途 | 要求 |
 | :--- | :--- |
-| 运行桌面版 | **Node.js ≥ 22.13**（内置 `node:sqlite`、`fetch`）。无需 Python / C++ 编译工具链。 |
-| 开发 / 构建 | 上述 Node.js + **pnpm ≥ 10.34.5**（仓库不锁定具体版本，直接使用本机最新 pnpm） |
+| 运行桌面版 | **Node.js ≥ 22.13**（内置 `node:sqlite`、`fetch`）+ **pnpm ≥ 10.34.5**（仓库不锁定具体版本，直接使用本机最新 pnpm；无需 Python / C++ 编译工具链） |
 | MKV 内嵌字幕（可选） | 系统已安装 `ffmpeg` 与 `ffprobe`（macOS：`brew install ffmpeg`；Debian/Ubuntu：`sudo apt install ffmpeg`）。未安装时该功能自动隐藏。 |
 | Android APK | JDK 21、Android SDK（含 Build-Tools 与 Platform），设置 `ANDROID_HOME` / `JAVA_HOME` |
 | AI 功能 | Google AI Studio API Key **或** Google Cloud Vertex AI 项目 |
@@ -86,20 +85,17 @@ flowchart LR
 
 ## macOS / Linux 快速开始
 
-只需本机已安装 **Node.js ≥ 22.13**，**无需 pnpm、无需克隆仓库、无需任何编译工具链**，一行命令即可安装：
+需要本机已安装 **Node.js ≥ 22.13** 与 **pnpm ≥ 10.34.5**：
 
 ```bash
-curl -LsSf https://raw.githubusercontent.com/codescv/kotori/main/install.sh | sh
+git clone https://github.com/codescv/kotori.git kotori && cd kotori
+pnpm --version             # 需 pnpm >= 10.34.5（默认使用本机最新 pnpm）
+pnpm install               # 不会编译任何原生插件
+pnpm build                 # 构建 Web UI（dist/web）+ 服务端单文件包（dist/server.mjs）
+pnpm start                 # 启动服务并在默认浏览器中打开（http://127.0.0.1:7865）
 ```
 
-安装完成后即可直接使用 `kotori` 命令：
-
-```bash
-kotori                     # 启动服务并在默认浏览器中打开（http://127.0.0.1:7865）
-kotori --app               # 以 Chrome / Chromium / Edge / Brave 独立窗口打开
-kotori self-update         # 检查并自动升级到最新发行版（不触碰 ~/.kotori 数据目录）
-kotori --version           # 查看当前版本号
-```
+也可以使用 `pnpm start:app`（或 `node packages/host-node/bin/kotori.mjs --app`）以独立窗口启动，或直接运行 `node packages/host-node/bin/kotori.mjs`（同样支持 `--version` / `--help`）。
 
 启动后服务只监听 `http://127.0.0.1:7865`（本机工具，无鉴权），并自动打开界面：
 
@@ -111,20 +107,6 @@ kotori --version           # 查看当前版本号
 
 > [!NOTE]
 > Node 22 首次加载 `node:sqlite` 会打印 `ExperimentalWarning: SQLite is an experimental feature`；`bin/kotori.mjs` 只过滤这一条警告，其他警告照常输出。
-
-### 从源码构建 / 开发
-
-如果你希望从源码运行或参与开发（需要 pnpm ≥ 10.34.5）：
-
-```bash
-git clone https://github.com/codescv/kotori.git kotori && cd kotori
-pnpm --version             # 需 pnpm >= 10.34.5（默认使用本机最新 pnpm）
-pnpm install               # 不会编译任何原生插件
-pnpm build                 # 构建 Web UI（dist/web）+ 服务端单文件包（dist/server.mjs）
-node packages/host-node/bin/kotori.mjs
-```
-
-也可以用 `pnpm start:node`（或 `pnpm start:app`）代替最后一行。
 
 ### 视频格式说明
 

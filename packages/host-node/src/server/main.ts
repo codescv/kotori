@@ -8,7 +8,6 @@ import { existsSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { runSelfUpdate } from '../cli/self-update';
 import { DEFAULT_PORT, KOTORI_VERSION, type ServerOptions } from './index';
 import { startServer } from './start';
 import { systemOpener } from './services/downloads';
@@ -19,7 +18,6 @@ export function formatHelp(): string {
     '',
     'Usage:',
     '  kotori [options]',
-    '  kotori self-update [--check] [--force] [--version <vX.Y.Z>]',
     '',
     'Options:',
     '  --app, --new-browser  Open in a standalone Chromium/Edge app window',
@@ -105,16 +103,6 @@ export async function openBrowser(url: string, dataDir: string, newBrowser = fal
 }
 
 export async function main(argv: readonly string[] = process.argv.slice(2)): Promise<void> {
-  const first = argv[0];
-  if (first === 'self-update' || first === 'update') {
-    try {
-      await runSelfUpdate(argv.slice(1));
-    } catch (error: unknown) {
-      console.error(`[kotori] self-update failed: ${error instanceof Error ? error.message : String(error)}`);
-      process.exitCode = 1;
-    }
-    return;
-  }
   if (argv.includes('--version') || argv.includes('-v')) {
     console.log(`kotori ${KOTORI_VERSION}`);
     return;

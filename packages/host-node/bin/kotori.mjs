@@ -17,17 +17,6 @@ process.on('warning', (warning) => {
 const bundled = new URL('../dist/server.mjs', import.meta.url);
 const webIndex = new URL('../dist/web/index.html', import.meta.url);
 if (!existsSync(fileURLToPath(bundled)) || !existsSync(fileURLToPath(webIndex))) {
-  const isSourceCheckout =
-    existsSync(fileURLToPath(new URL('../package.json', import.meta.url))) &&
-    existsSync(fileURLToPath(new URL('../src/server/main.ts', import.meta.url)));
-
-  if (!isSourceCheckout) {
-    console.error('[kotori] Standalone installation is incomplete (missing dist/server.mjs or dist/web/index.html).');
-    console.error('[kotori] Reinstall Kotori with:');
-    console.error('  curl -LsSf https://raw.githubusercontent.com/codescv/kotori/main/install.sh | sh');
-    process.exit(1);
-  }
-
   console.log('[kotori] dist bundle not found — building UI and server bundle first…');
   const { execSync } = await import('node:child_process');
   const pkgDir = fileURLToPath(new URL('..', import.meta.url));
