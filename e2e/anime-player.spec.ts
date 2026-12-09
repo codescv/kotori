@@ -1,0 +1,127 @@
+import { expect, test } from '@playwright/test';
+import { assertNoHorizontalOverflow, assertWithinViewport, openPresetPage } from './helpers/kotori';
+
+test.describe('@anime-player Anime Player', () => {
+  test('desktop: library -> series -> player, overlay cue, blind toggle B, menus within viewport, transcript', async ({
+    browser,
+    baseURL,
+  }) => {
+    const { context, page, errors } = await openPresetPage(browser, 'desktop', '/?latency=0', baseURL);
+    try {
+      // Library -> SeriesDetail -> Player
+      const seriesCard = page.getByTestId('series-series-kotori');
+      await expect(seriesCard).toBeVisible();
+      await seriesCard.click();
+
+      const epRow = page.locator('.k-list-item').first();
+      await expect(epRow).toBeVisible();
+      await epRow.click();
+
+      const player = page.getByTestId('player');
+      await expect(player).toBeVisible();
+      await expect(player).toHaveClass(/k-player--expanded/);
+      await expect(page.getByTestId('player-panel-pane')).toBeVisible();
+
+      // Transcript rows render; seek to a dialogue cue so overlay-cue is active
+      const rows = page.getByTestId('transcript-row');
+      await expect(rows.first()).toBeVisible();
+      expect(await rows.count()).toBeGreaterThan(5);
+
+      const targetRow = rows.filter({ hasText: '食べてんじゃねぇよ！' }).first();
+      await expect(targetRow).toBeVisible();
+      await targetRow.locator('.k-transcript__time').click();
+      // Clicking a transcript timestamp seeks to `startMs - 200ms` pre-roll;
+      // play briefly to enter the cue window, then pause so the cue stays pinned.
+      await page.keyboard.press('Space');
+
+      const overlayCue = page.getByTestId('overlay-cue').first();
+      await expect(overlayCue).toBeVisible();
+      await expect(overlayCue).toContainText('食べてんじゃねぇよ！');
+      await page.keyboard.press('Space');
+
+      // Blind mode toggle via keyboard shortcut `B`
+      await page.keyboard.press('b');
+      await expect(page.getByTestId('sub-overlay-hidden')).toBeAttached();
+      await expect(page.getByTestId('subs-hidden-badge')).toBeVisible();
+      await expect(page.getByTestId('overlay-cue')).toHaveCount(0);
+
+      await page.keyboard.press('b');
+      await expect(page.getByTestId('overlay-cue').first()).toBeVisible();
+      await expect(page.getByTestId('subs-hidden-badge')).toHaveCount(0);
+
+      // Speed menu viewport clamping + rate selection
+      const speedBtn = page.getByTestId('speed-button');
+      await speedBtn.click();
+      const speedMenu = page.locator('[role="menu"]');
+      await assertWithinViewport(speedMenu, page, 'desktop speed menu');
+      await speedMenu.getByRole('menuitem', { name: '0.75×' }).click();
+      await expect(speedMenu).toHaveCount(0);
+      await expect(speedBtn).toContainText('0.75×');
+
+      // Subtitle track menu viewport clamping + furigana/delay controls
+      const trackTrigger = page.locator('.k-player__header .k-menu-anchor button').first();
+      await trackTrigger.click();
+      const trackMenu = page.locator('[role="menu"]');
+      await assertWithinViewport(trackMenu, page, 'desktop subtitle track menu');
+      await expect(page.getByTestId('track-furigana-mode')).toBeVisible();
+      await expect(page.getByTestId('track-delay-primary')).toBeVisible();
+      await page.keyboard.press('Escape');
+      await expect(trackMenu).toHaveCount(0);
+
+      await assertNoHorizontalOverflow(page, 'anime-player desktop');
+      errors.assertZeroErrors('anime-player desktop');
+    } finally {
+      await context.close();
+    }
+  });
+
+  test('sidecar (480x800): compact player layout, inline transcript, blind toggle, menus within viewport', async ({
+    browser,
+    baseURL,
+  }) => {
+    const { context, page, errors } = await openPresetPage(browser, 'sidecar', '/?latency=0', baseURL);
+    try {
+      await page.getByTestId('series-series-kotori').click();
+      await page.locator('.k-list-item').first().click();
+
+      const player = page.getByTestId('player');
+      await expect(player).toBeVisible();
+      await expect(player).toHaveClass(/k-player--compact/);
+      await expect(page.getByTestId('player-panel-pane')).toHaveCount(0);
+
+      const rows = page.getByTestId('transcript-row');
+      await expect(rows.first()).toBeVisible();
+      await rows.filter({ hasText: '食べてんじゃねぇよ！' }).first().locator('.k-transcript__time').click();
+      await page.keyboard.press('Space');
+      await expect(page.getByTestId('overlay-cue').first()).toBeVisible();
+      await page.keyboard.press('Space');
+
+      // Blind toggle button works in compact portrait/sidecar
+      await page.getByTestId('blind-toggle').click();
+      await expect(page.getByTestId('sub-overlay-hidden')).toBeAttached();
+      await expect(page.getByTestId('subs-hidden-badge')).toBeVisible();
+      await page.getByTestId('blind-toggle').click();
+      await expect(page.getByTestId('overlay-cue').first()).toBeVisible();
+
+      // Speed menu stays within 480px narrow viewport
+      await page.getByTestId('speed-button').click();
+      const speedMenu = page.locator('[role="menu"]');
+      await assertWithinViewport(speedMenu, page, 'sidecar speed menu');
+      await page.keyboard.press('Escape');
+      await expect(speedMenu).toHaveCount(0);
+
+      // Track menu stays within 480px narrow viewport
+      const trackTrigger = page.locator('.k-player__header .k-menu-anchor button').first();
+      await trackTrigger.click();
+      const trackMenu = page.locator('[role="menu"]');
+      await assertWithinViewport(trackMenu, page, 'sidecar track menu');
+      await page.keyboard.press('Escape');
+      await expect(trackMenu).toHaveCount(0);
+
+      await assertNoHorizontalOverflow(page, 'anime-player sidecar');
+      errors.assertZeroErrors('anime-player sidecar');
+    } finally {
+      await context.close();
+    }
+  });
+});

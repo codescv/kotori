@@ -1,0 +1,185 @@
+import { expect, test } from '@playwright/test';
+import { assertNoHorizontalOverflow, openPresetPage, type ViewportPreset } from './helpers/kotori';
+
+test.describe('@batch-ai-cache Batch AI Cache', () => {
+  test('episode & manga batch cache triggers, global progress bar, cancel, and completion', async ({
+    browser,
+    baseURL,
+  }) => {
+    // Use default latency (120ms) first so in-flight global bar + cancel are observable
+    const { context, page, errors } = await openPresetPage(browser, 'desktop', '/', baseURL);
+    try {
+      await page.getByTestId('series-series-kotori').click();
+      const epCacheBtn = page.getByTestId('episode-cache-explain-series-kotori-ep1');
+      await expect(epCacheBtn).toBeVisible();
+      await epCacheBtn.click();
+
+      // Clicking CacheExplainButton on an episode row must NOT open the player
+      await expect(page.getByTestId('player')).toHaveCount(0);
+
+      // Global bar appears for background job and supports 1-tap cancel
+      const globalBar = page.getByTestId('ai-cache-global-bar');
+      await expect(globalBar).toBeVisible();
+      await expect(page.getByTestId('ai-cache-global-progress')).toBeVisible();
+      await page.getByTestId('ai-cache-global-cancel').click();
+      await expect(globalBar).toHaveCount(0);
+
+      errors.assertZeroErrors('batch-ai-cache cancel');
+    } finally {
+      await context.close();
+    }
+
+    // With latency=0, verify manga volume card batch cache completes without opening reader
+    const fast = await openPresetPage(browser, 'desktop', '/?tab=manga&latency=0', baseURL);
+    try {
+      const volCacheBtn = fast.page.getByTestId('volume-cache-explain-vol-houkago-1');
+      await expect(volCacheBtn).toBeVisible();
+      await volCacheBtn.click();
+
+      await expect(fast.page.getByTestId('manga-reader')).toHaveCount(0);
+      await expect(volCacheBtn).toHaveAttribute('data-phase', 'done', { timeout: 15_000 });
+
+      await assertNoHorizontalOverflow(fast.page, 'batch-ai-cache manga');
+      fast.errors.assertZeroErrors('batch-ai-cache complete');
+    } finally {
+      await fast.context.close();
+    }
+  });
+});
+
+test.describe('@resource-hub Resource Hub', () => {
+  test('downloads sub-tabs (tasks, anime/Nyaa, subtitles/Jimaku, manga/mokuro.moe) and search UI', async ({
+    browser,
+    baseURL,
+  }) => {
+    const { context, page, errors } = await openPresetPage(browser, 'desktop', '/?tab=downloads&latency=0', baseURL);
+    try {
+      const panel = page.getByTestId('downloads-tabpanel');
+      await expect(panel).toHaveAttribute('data-active-tab', 'tasks');
+      const tabs = page.locator('[role="tablist"] [role="tab"]');
+      await expect(tabs).toHaveCount(4);
+
+      // 1. Anime (Nyaa) sub-tab
+      await tabs.nth(1).click();
+      await expect(panel).toHaveAttribute('data-active-tab', 'anime');
+      const seriesCards = page.getByTestId('anime-series-card');
+      await expect(seriesCards.first()).toBeVisible();
+      await seriesCards.first().click();
+      await expect(page.getByTestId('nyaa-detail-pane')).toBeVisible();
+      await expect(page.getByTestId('nyaa-result').first()).toBeVisible();
+      await page.getByTestId('back-to-series-list').click();
+      await expect(seriesCards.first()).toBeVisible();
+
+      // 2. Subtitles (Jimaku) sub-tab: shows API key CTA + search UI and links to Settings
+      await tabs.nth(2).click();
+      await expect(panel).toHaveAttribute('data-active-tab', 'subtitles');
+      const searchInput = page.locator('.k-dl-search input').first();
+      await expect(searchInput).toBeVisible();
+      const keyCta = page.locator('.k-dl-cta[role="alert"]');
+      await expect(keyCta).toBeVisible();
+      await keyCta.locator('button').click();
+      await expect(page.locator('main.k-shell__content')).toHaveAttribute('data-tab', 'settings');
+      await page.locator('nav .k-nav-item').nth(2).click();
+      await expect(page.locator('main.k-shell__content')).toHaveAttribute('data-tab', 'downloads');
+
+      // 3. Manga (mokuro.moe) sub-tab
+      await tabs.nth(3).click();
+      await expect(panel).toHaveAttribute('data-active-tab', 'manga');
+      await expect(page.getByTestId('mokuro-series-owned').first()).toBeVisible();
+      await page.locator('.k-dl-media-card', { hasText: '放課後ノート' }).first().click();
+      await expect(page.getByTestId('mokuro-download-all')).toBeVisible();
+      expect(await page.locator('.k-dl-volume-card').count()).toBeGreaterThanOrEqual(4);
+
+      await assertNoHorizontalOverflow(page, 'resource-hub desktop');
+      errors.assertZeroErrors('resource-hub desktop');
+    } finally {
+      await context.close();
+    }
+  });
+});
+
+test.describe('@navigation-and-settings Navigation & Settings', () => {
+  test('tab switching, back stack, persona dialog, and settings sections', async ({ browser, baseURL }) => {
+    const { context, page, errors } = await openPresetPage(browser, 'desktop', '/?latency=0', baseURL);
+    try {
+      const main = page.locator('main.k-shell__content');
+      const navItems = page.locator('nav .k-nav-item');
+      await expect(navItems).toHaveCount(4);
+      await expect(main).toHaveAttribute('data-tab', 'anime');
+
+      // Switch through tabs: anime -> manga -> downloads -> settings
+      await navItems.nth(1).click();
+      await expect(main).toHaveAttribute('data-tab', 'manga');
+      await expect(navItems.nth(1)).toHaveAttribute('aria-current', 'page');
+
+      await navItems.nth(2).click();
+      await expect(main).toHaveAttribute('data-tab', 'downloads');
+
+      await navItems.nth(3).click();
+      await expect(main).toHaveAttribute('data-tab', 'settings');
+
+      // Settings cards & dictionary dialog
+      await expect(page.getByTestId('settings-ai')).toBeVisible();
+      await expect(page.getByTestId('settings-dictionary')).toBeVisible();
+      await expect(page.getByTestId('settings-learning')).toBeVisible();
+      await expect(page.getByTestId('settings-appearance')).toBeVisible();
+      await expect(page.getByTestId('settings-media')).toBeVisible();
+      await expect(page.getByTestId('settings-about')).toBeVisible();
+
+      await page.getByTestId('dict-manage-btn').click();
+      await expect(page.getByTestId('dict-manage-dialog')).toBeVisible();
+      await page.getByTestId('dict-manage-close-btn').click();
+      await expect(page.getByTestId('dict-manage-dialog')).toHaveCount(0);
+
+      // Persona trigger & dialog
+      await page.getByTestId('brand-persona-trigger').click();
+      await expect(page.getByTestId('persona-avatar-presets')).toBeVisible();
+      await page.keyboard.press('Escape');
+      await expect(page.getByTestId('persona-avatar-presets')).toHaveCount(0);
+
+      // Back stack unwinds cleanly: settings -> downloads -> manga -> anime
+      const back1 = await page.evaluate(() => window.__kotoriHandleBack?.() ?? false);
+      expect(back1).toBe(true);
+      await expect(main).toHaveAttribute('data-tab', 'downloads');
+
+      const back2 = await page.evaluate(() => window.__kotoriHandleBack?.() ?? false);
+      expect(back2).toBe(true);
+      await expect(main).toHaveAttribute('data-tab', 'manga');
+
+      const back3 = await page.evaluate(() => window.__kotoriHandleBack?.() ?? false);
+      expect(back3).toBe(true);
+      await expect(main).toHaveAttribute('data-tab', 'anime');
+
+      await assertNoHorizontalOverflow(page, 'navigation-and-settings desktop');
+      errors.assertZeroErrors('navigation-and-settings desktop');
+    } finally {
+      await context.close();
+    }
+  });
+
+  for (const preset of ['desktop', 'mobile', 'sidecar'] as readonly ViewportPreset['name'][]) {
+    test(`responsive shell layout across tabs (${preset})`, async ({ browser, baseURL }) => {
+      const { context, page, errors } = await openPresetPage(browser, preset, '/?latency=0', baseURL);
+      try {
+        const shell = page.locator('[data-kotori-shell]');
+        if (preset === 'desktop') {
+          await expect(shell).toHaveClass(/k-shell--expanded/);
+          await expect(page.locator('nav.k-nav-rail')).toBeVisible();
+        } else {
+          await expect(shell).toHaveClass(/k-shell--compact/);
+          await expect(page.locator('nav.k-nav-bar')).toBeVisible();
+        }
+        await expect(page.getByTestId('brand-persona-trigger')).toBeVisible();
+
+        const navItems = page.locator('nav .k-nav-item');
+        for (const idx of [0, 1, 2, 3]) {
+          await navItems.nth(idx).click();
+          await assertNoHorizontalOverflow(page, `shell ${preset} tab ${idx}`);
+        }
+        errors.assertZeroErrors(`shell ${preset}`);
+      } finally {
+        await context.close();
+      }
+    });
+  }
+});

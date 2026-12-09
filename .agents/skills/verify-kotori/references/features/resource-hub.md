@@ -1,0 +1,42 @@
+---
+feature: resource-hub
+watches:
+  - packages/ui/src/features/downloads/**
+  - e2e/smoke-all.spec.ts
+---
+
+# Resource Hub (`@resource-hub`)
+
+## User-Facing Cues
+- `DownloadsPage` organizes four sub-tabs (`tasks`, `anime`, `subtitles`, `manga`) inside a swipeable `TabPager` (`downloads-tabpanel` with `data-active-tab`).
+- **Tasks (`DownloadList`)**: lists active/completed download tasks with status badge, percentage, pause/resume/cancel/remove controls; active count drives nav badge.
+- **Anime (`NyaaSearch`)**: two-stage discovery (AniList series cards → series detail pane with Nyaa torrents + paired Jimaku subtitles) plus direct torrent search, category/sort/filter chips.
+- **Subtitles (`JimakuSearch`)**: shows missing API key CTA linking to Settings when `jimakuApiKey` is empty; searches Jimaku entries → drills into episode `.ass`/`.srt` files.
+- **Manga (`MokuroCatalogBrowser`)**: browses `mokuro.moe` series cards with filter/sort chips, owns badge (`mokuro-series-owned`), drills into volume cards with single/batch download or open-in-reader.
+
+## Selectors (`data-testid`)
+- Page & tasks: `data-testid="downloads-tabpanel"`, `data-testid="task-<id>"`, `data-testid="task-status"`, `data-testid="task-percent"`.
+- Nyaa: `data-testid="anime-series-card"`, `data-testid="back-to-series-list"`, `data-testid="series-detail-banner"`, `data-testid="nyaa-detail-pane"`, `data-testid="nyaa-filters-toggle"`, `data-testid="nyaa-category-row"`, `data-testid="nyaa-sort-row"`, `data-testid="nyaa-result"`, `data-testid="series-jimaku-panel"`, `data-testid="series-jimaku-file"`.
+- Mokuro: `data-testid="mokuro-series-owned"`, `data-testid="mokuro-download-all"`, `data-testid="mokuro-open-library"`.
+
+## Shortcuts & Gestures
+- Horizontal swipes step across `tasks` ↔ `anime` ↔ `subtitles` ↔ `manga`, and at edges (`tasks` / `manga`) chain into `Shell` top-level tab swipes.
+- System/browser back (`useBackInterceptor`) unwinds series/entry detail views (`NyaaSearch`, `JimakuSearch`, `MokuroCatalogBrowser`) before switching tabs.
+
+## Observable Invariants
+- Clicking each sub-tab updates `downloads-tabpanel[data-active-tab]` (`tasks`, `anime`, `subtitles`, `manga`) and mounts only the active sub-tab at rest.
+- On compact viewports, Nyaa collapses category/sort chips behind `nyaa-filters-toggle` (`aria-expanded`); expanding reveals `nyaa-category-row` and `nyaa-sort-row`.
+- In `MokuroCatalogBrowser`, already-owned series display `mokuro-series-owned` on the series card; matching owned volumes show `mokuro-open-library`, and multi-volume unowned series show `mokuro-download-all`.
+- Zero horizontal overflow across desktop, mobile (`390×844`), and sidecar (`480×800`) viewports on all four sub-tabs.
+
+## Gotchas
+- `anilist.ts` attempts live `https://graphql.anilist.co` fetches in real browsers and falls back to `FALLBACK_ANIME_CATALOG` (whose `coverUrl`s point to `s4.anilist.co`). E2E tests should intercept `graphql.anilist.co` / `s4.anilist.co` to keep runs offline, fast, and free of network console errors.
+
+## Source Anchors
+- `packages/ui/src/features/downloads/DownloadsPage.tsx`
+- `packages/ui/src/features/downloads/DownloadList.tsx`
+- `packages/ui/src/features/downloads/NyaaSearch.tsx`
+- `packages/ui/src/features/downloads/JimakuSearch.tsx`
+- `packages/ui/src/features/downloads/MokuroCatalogBrowser.tsx`
+- `packages/ui/src/features/downloads/anilist.ts`
+- `packages/ui/src/features/downloads/useDownloadsStore.ts`

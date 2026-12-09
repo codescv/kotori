@@ -557,6 +557,10 @@ export function BottomSheet({
           }}
           onTouchEnd={(e) => {
             if (!start.current || e.touches.length > 0) return;
+            // Cancel synthesized compatibility mousedown/click events: expanding or
+            // collapsing shifts the sheet immediately, so an uncanceled tap would
+            // click through to shifted body items or the modal scrim.
+            if (e.cancelable) e.preventDefault();
             const endY = e.changedTouches[0]?.clientY ?? start.current.lastY;
             finishHandleDrag(endY);
           }}

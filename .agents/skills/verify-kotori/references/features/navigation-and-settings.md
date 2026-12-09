@@ -1,0 +1,52 @@
+---
+feature: navigation-and-settings
+watches:
+  - packages/ui/src/app/**
+  - packages/ui/src/features/settings/**
+  - packages/ui/src/features/updater/**
+  - packages/ui/src/components/AssistantAvatar.tsx
+  - packages/ui/src/components/PathBrowser.tsx
+  - packages/ui/src/stores/snackbar.ts
+  - e2e/smoke-all.spec.ts
+---
+
+# Navigation & Settings (`@navigation-and-settings`)
+
+## User-Facing Cues
+- `Shell` renders a left M3 `NavRail` (`.k-nav-rail`) on expanded viewports (`≥ 840×500`) and a bottom `NavBar` (`.k-nav-bar`) on compact viewports (`< 840px` or `< 500px` height); compact NavBar hides inside `Player` and `MangaReader`.
+- Four top-level tabs: `anime`, `manga`, `downloads`, `settings` (`<main data-tab="...">`).
+- Brand icon (`brand-persona-trigger`) sits at the top of `NavRail` (expanded) or top-left of each page header via `CompactBrandButton` (compact) and opens `PersonaDialog`.
+- `SettingsPage` shows 5 sections (2 columns on expanded, 1 column on compact): AI provider, local dictionaries, learning & reading, appearance, library & downloads, plus about/updater/feedback footer.
+
+## Selectors (`data-testid`)
+- Shell & Persona: `data-testid="brand-persona-trigger"`, `data-testid="assistant-avatar"`, `data-testid="persona-avatar-presets"`, `data-testid="persona-avatar-file"`, `data-testid="persona-preset-<id>"`.
+- Settings sections: `data-testid="settings-ai"`, `data-testid="settings-dictionary"`, `data-testid="settings-learning"`, `data-testid="settings-appearance"`, `data-testid="settings-media"`, `data-testid="settings-about"`, `data-testid="settings-about-platform"`.
+- Forms & dialogs: `data-testid="gemini-fields"`, `data-testid="vertex-fields"`, `data-testid="ai-clear-cache-btn"`, `data-testid="settings-furigana-mode"`, `data-testid="settings-app-icon"`, `data-testid="dict-manage-btn"`, `data-testid="dict-manage-dialog"`, `data-testid="dict-manage-close-btn"`, `data-testid="open-agent-feedback-btn"`, `data-testid="agent-feedback-dialog"`.
+- Updater: `data-testid="update-banner"`, `data-testid="settings-update-section"`, `data-testid="check-update-btn"`.
+
+## Shortcuts & Gestures
+- Horizontal swipes on `<main>` switch top-level tabs (`anime` ↔ `manga` ↔ `downloads` ↔ `settings`), disabled inside `Player` and `MangaReader`.
+- `Escape` closes open dialogs (`PersonaDialog`, `dict-manage-dialog`, `agent-feedback-dialog`).
+- `window.__kotoriHandleBack()` / browser `popstate` unwinds LIFO: PersonaDialog → active `useBackInterceptor` → fullscreen → breakdown → nested sub-views (`player`→`series`→`library`, `reader`→`library`) → route history stack → root tab (`anime`).
+
+## Observable Invariants
+- Switching tabs updates `main[data-tab]` and sets `aria-current="page"` on the active nav button; at rest, only the active tab is mounted and no ancestor carries CSS `transform`.
+- Clicking `brand-persona-trigger` opens `PersonaDialog` with preset avatar radio buttons; saving persists persona via `host.settings.update` and closes cleanly.
+- `window.__kotoriHandleBack()` (or browser Back) returns from `settings` → previous tab cleanly without exiting or throwing.
+- Layout adapts cleanly across `desktop` (`1280×800`: `.k-shell--expanded`, `.k-nav-rail`), `mobile` (`390×844`: `.k-shell--compact`, `.k-nav-bar`), and `sidecar` (`480×800`: `.k-shell--compact`, `.k-nav-bar`) with zero horizontal overflow.
+
+## Gotchas
+- `settings-ai`, `settings-dictionary`, `settings-learning`, `settings-appearance`, `settings-media` testids are rendered by `SettingsSection` via `data-testid={id}` in `fields.tsx` (`id="settings-..."` in `SettingsPage.tsx`).
+- `App.tsx` skips automatic silent update checks on `mock` host (`host.info.platform === 'mock'`).
+
+## Source Anchors
+- `packages/ui/src/app/Shell.tsx`
+- `packages/ui/src/app/routes.ts`
+- `packages/ui/src/app/App.tsx`
+- `packages/ui/src/components/AssistantAvatar.tsx`
+- `packages/ui/src/features/settings/SettingsPage.tsx`
+- `packages/ui/src/features/settings/AiProviderForm.tsx`
+- `packages/ui/src/features/settings/sections/DictionarySection.tsx`
+- `packages/ui/src/features/settings/AgentFeedbackSection.tsx`
+- `packages/ui/src/features/updater/UpdateBanner.tsx`
+- `packages/ui/src/hooks/useMediaQuery.ts`

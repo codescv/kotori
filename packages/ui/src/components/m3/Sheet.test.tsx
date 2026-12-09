@@ -557,4 +557,23 @@ describe('BottomSheet stranded scrollTop (v0.1.44 iOS 这个页面无法滚动)'
     fireEvent.touchEnd(body, { touches: [], changedTouches: [{ clientX: 200, clientY: 380 }] });
     expect(onClose).toHaveBeenCalledTimes(1);
   });
+
+  it('calls preventDefault on handle touchend to suppress touch ghost clicks into shifted body or scrim', () => {
+    render(
+      <BottomSheet open onClose={() => {}} title="目录">
+        <p>body</p>
+      </BottomSheet>,
+    );
+    const sheet = screen.getByRole('dialog');
+    const handle = screen.getByTestId('bottom-sheet-handle');
+    expect(sheet.dataset['snap']).toBe('peek');
+
+    fireEvent.touchStart(handle, { touches: [{ clientX: 195, clientY: 415 }] });
+    const endEvent = new Event('touchend', { bubbles: true, cancelable: true });
+    Object.defineProperty(endEvent, 'touches', { value: [] });
+    Object.defineProperty(endEvent, 'changedTouches', { value: [{ clientX: 195, clientY: 415 }] });
+    const notPrevented = fireEvent(handle, endEvent);
+    expect(notPrevented).toBe(false);
+    expect(sheet.dataset['snap']).toBe('expanded');
+  });
 });
