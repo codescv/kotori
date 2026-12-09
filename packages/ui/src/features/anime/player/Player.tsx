@@ -702,7 +702,8 @@ function PlayerView({ seriesId, episode, reloadEpisode }: { readonly seriesId: s
   );
   // Stable element so the memoized transcript body is not re-rendered by clock ticks.
   const transcriptToolbarExtra = useMemo(
-    () => (layout === 'portrait' ? <CacheExplainButton target={cacheTarget} variant="compact" known={cacheKnown} data-testid="player-cache-explain-btn" /> : undefined),
+    // Portrait phone toolbar: a 40px icon (like its select/follow neighbours) so the search field keeps its width.
+    () => (layout === 'portrait' ? <CacheExplainButton target={cacheTarget} variant="icon" known={cacheKnown} data-testid="player-cache-explain-btn" /> : undefined),
     [layout, cacheTarget, cacheKnown],
   );
 

@@ -1,14 +1,19 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useRouteStore } from '../../app/routes';
 import { HostProvider } from '../../host/HostContext';
 import { createMockPlatformHost } from '../../host/mock-host';
 import { useSnackbarStore } from '../../stores/snackbar';
-import { useAiCacheStore } from '../ai-cache/useAiCacheStore';
+import { useAiCacheStore, type AiCacheJob } from '../ai-cache/useAiCacheStore';
 import { AnimePage } from './AnimePage';
 import { ImportSeriesDialog } from './ImportSeriesDialog';
 import { SeriesDetail } from './SeriesDetail';
 import { useAnimeStore } from './useAnimeStore';
+
+const playerCss = readFileSync(resolve(import.meta.dirname, './player/player.css'), 'utf8');
+const themeCss = readFileSync(resolve(import.meta.dirname, '../../theme/styles.css'), 'utf8');
 
 beforeEach(() => {
   useAnimeStore.getState().reset();
@@ -250,5 +255,92 @@ describe('SeriesDetail & EditSeriesDialog', () => {
     await waitFor(() => expect(invalidateSpy).toHaveBeenCalledWith(host));
     expect(useSnackbarStore.getState().queue.at(-1)?.tone).toBe('error');
     expect(useSnackbarStore.getState().queue.at(-1)?.text).toContain('EACCES');
+  });
+
+  describe('mobile proportions (v0.1.49 「ui比例不协调 按钮直接做成图标吧」)', () => {
+    async function renderKotori() {
+      const host = createMockPlatformHost({ latencyMs: 0 });
+      await useAnimeStore.getState().loadSeries(host);
+      render(
+        <HostProvider host={host}>
+          <SeriesDetail seriesId="series-kotori" />
+        </HostProvider>,
+      );
+      return { host, cacheBtn: await screen.findByTestId('episode-cache-explain-series-kotori-ep1') };
+    }
+
+    function job(episodeId: string, phase: AiCacheJob['phase'], completedItems: number): AiCacheJob {
+      return { key: `anime:${episodeId}`, target: { kind: 'anime', episodeId }, title: episodeId, phase, totalItems: 100, cachedInitially: 0, completedItems, failedItems: 0, ocrTotal: 0, ocrDone: 0, startedAt: 0 };
+    }
+
+    it('episode rows carry a small cache-AI icon (not a text pill) matching the small delete icon beside it', async () => {
+      const { cacheBtn } = await renderKotori();
+      const actions = cacheBtn.closest('.k-episode-actions') as HTMLElement;
+      expect(actions).not.toBeNull();
+      expect(actions.closest('.k-list-item__action')).not.toBeNull();
+      const del = within(actions).getByTestId('delete-episode-btn-series-kotori-ep1');
+      expect([...actions.children]).toEqual([cacheBtn, del]);
+      for (const b of [cacheBtn, del]) {
+        expect(b).toHaveClass('k-icon-btn', 'k-icon-btn--small');
+        expect(b.querySelector('svg.k-icon')).toHaveAttribute('width', '20');
+      }
+      expect(cacheBtn).not.toHaveClass('k-ai-cache-btn');
+      expect(cacheBtn).toHaveTextContent('');
+      expect(cacheBtn).toHaveAttribute('aria-label', '缓存AI解读');
+      expect(cacheBtn).toHaveAttribute('data-phase', 'idle');
+      // The row's own button (▶) is not nested with the actions, so the title column only shares width with 2 icons.
+      expect(cacheBtn.closest('button.k-list-item')).toBeNull();
+      expect(cacheBtn.closest('li')!.querySelector('.k-list-item__leading .k-episode-num')).toHaveTextContent('1');
+    });
+
+    it('episode cache icons reflect active / complete / error jobs and clicking never opens the player', async () => {
+      const { cacheBtn } = await renderKotori();
+      act(() =>
+        useAiCacheStore.setState({
+          jobs: {
+            'anime:series-kotori-ep1': job('series-kotori-ep1', 'explaining', 42),
+            'anime:series-kotori-ep2': job('series-kotori-ep2', 'done', 100),
+            'anime:series-kotori-ep3': job('series-kotori-ep3', 'error', 0),
+          },
+        }),
+      );
+      expect(cacheBtn).toHaveClass('is-active');
+      expect(cacheBtn).toHaveAttribute('data-phase', 'explaining');
+      expect(cacheBtn.querySelector('svg.k-circular-progress')).toHaveAttribute('width', '22');
+      expect(cacheBtn.querySelector('.k-ai-cache-icon__pct')).toHaveTextContent('42');
+      expect(cacheBtn).toHaveAttribute('aria-label', '取消缓存 · 缓存中 42/100 (取消)');
+      const done = screen.getByTestId('episode-cache-explain-series-kotori-ep2');
+      expect(done).toHaveClass('is-complete');
+      expect(done).toHaveAttribute('aria-label', '已缓存 100/100');
+      const failed = screen.getByTestId('episode-cache-explain-series-kotori-ep3');
+      expect(failed).toHaveClass('is-error');
+      expect(failed).toHaveAttribute('data-phase', 'error');
+      const cancel = vi.fn();
+      act(() => useAiCacheStore.setState({ cancel }));
+      fireEvent.click(cacheBtn);
+      expect(cancel).toHaveBeenCalledWith('anime:series-kotori-ep1');
+      expect(useRouteStore.getState().anime.kind).not.toBe('player');
+    });
+
+    it('hero actions are a grid sibling of cover + text, spanning the full width on phones', async () => {
+      await renderKotori();
+      const actions = screen.getByTestId('series-hero-actions');
+      const hero = actions.closest('.k-series-hero') as HTMLElement;
+      expect(actions.parentElement).toBe(hero);
+      expect(hero.querySelector('.k-series-hero__text')!.contains(actions)).toBe(false);
+      for (const id of ['edit-series-btn', 'series-cache-explain-all', 'remove-series-btn']) expect(within(actions).getByTestId(id)).toBeInTheDocument();
+      expect(playerCss).toMatch(/\.k-series-hero\s*\{[^}]*display:\s*grid;[^}]*grid-template-columns:\s*148px minmax\(0, 1fr\);/s);
+      expect(playerCss).toMatch(/\.k-series-hero__cover\s*\{[^}]*grid-row:\s*1 \/ span 2;/s);
+      expect(playerCss).toMatch(/\.k-series-hero__actions\s*\{[^}]*grid-column:\s*2;[^}]*grid-row:\s*2;/s);
+      expect(playerCss).toMatch(/\.k-shell--compact \.k-series-hero__actions\s*\{[^}]*grid-column:\s*1 \/ -1;/s);
+      expect(playerCss).toMatch(/\.k-shell--compact \.k-series-hero__actions \.k-btn\s*\{[^}]*flex:\s*1 1 auto;[^}]*height:\s*36px;/s);
+    });
+
+    it('compact list rows give the text column the width (tight insets, 32px trailing box, flush actions)', () => {
+      expect(themeCss).toMatch(/\.k-shell--compact \.k-list-li--with-action > \.k-list-item\s*\{[^}]*padding-right:\s*0;/s);
+      expect(themeCss).toMatch(/\.k-shell--compact \.k-list-li--with-action \.k-list-item__trailing\s*\{[^}]*min-width:\s*32px;/s);
+      expect(themeCss).toMatch(/\.k-shell--compact \.k-list-item__action\s*\{[^}]*padding-right:\s*0;/s);
+      expect(playerCss).toMatch(/\.k-shell--compact \.k-episode-actions\s*\{[^}]*gap:\s*0;/s);
+    });
   });
 });

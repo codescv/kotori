@@ -392,10 +392,12 @@ describe('Player · TranscriptPanel · SubtitleOverlay', () => {
   it('「缓存AI解读」 caches every explainable line of the episode in 8-line batches, with live progress and ✦ badges', async () => {
     const { host } = renderWithHost(<Player seriesId="series-kotori" episodeId="series-kotori-ep1" />, { latencyMs: 5 });
     await screen.findByTestId('overlay-cue');
+    // Portrait phone layout: the transcript toolbar carries the 40px icon variant (state lives in aria-label).
     const btn = screen.getByTestId('player-cache-explain-btn');
-    expect(btn).toHaveTextContent('缓存AI解读');
+    expect(btn).toHaveClass('k-ai-cache-icon');
+    expect(btn).toHaveAttribute('aria-label', '缓存AI解读');
     fireEvent.click(btn);
-    await waitFor(() => expect(screen.getByTestId('player-cache-explain-btn')).toHaveTextContent(/缓存中 \d+\/\d+ \(取消\)/));
+    await waitFor(() => expect(screen.getByTestId('player-cache-explain-btn')).toHaveAttribute('aria-label', expect.stringMatching(/^取消缓存 · 缓存中 \d+\/\d+ \(取消\)$/)));
     await waitFor(() => expect(useAiCacheStore.getState().jobs['anime:series-kotori-ep1']?.phase).toBe('done'), { timeout: 4000 });
     const job = useAiCacheStore.getState().jobs['anime:series-kotori-ep1']!;
     expect(job.trackId).toBe('series-kotori-ep1-ja');
@@ -403,7 +405,8 @@ describe('Player · TranscriptPanel · SubtitleOverlay', () => {
     expect(job.completedItems).toBe(job.totalItems);
     expect(host.calls.get('ai.explainBatch')).toBe(Math.ceil(job.totalItems / 8));
     expect(host.calls.get('ai.explain') ?? 0).toBe(0);
-    await waitFor(() => expect(screen.getByTestId('player-cache-explain-btn')).toHaveTextContent(`已缓存 ${job.totalItems}/${job.totalItems}`));
+    await waitFor(() => expect(screen.getByTestId('player-cache-explain-btn')).toHaveAttribute('aria-label', `已缓存 ${job.totalItems}/${job.totalItems}`));
+    expect(screen.getByTestId('player-cache-explain-btn')).toHaveClass('is-complete');
     // Every explainable row now carries ✦, and a click is a 0-call cache hit.
     const rows = await screen.findAllByTestId('transcript-row');
     const explainable = rows.filter((r) => /[\u3040-\u30ff\u4e00-\u9fff]{2,}/.test(r.querySelector('.k-transcript__text')?.textContent ?? ''));
@@ -422,7 +425,7 @@ describe('Player · TranscriptPanel · SubtitleOverlay', () => {
     await waitFor(() => expect(useAiCacheStore.getState().jobs['anime:series-kotori-ep1']?.phase).toBe('explaining'));
     fireEvent.click(screen.getByTestId('player-cache-explain-btn'));
     await waitFor(() => expect(useAiCacheStore.getState().jobs['anime:series-kotori-ep1']?.phase).toBe('cancelled'));
-    expect(screen.getByTestId('player-cache-explain-btn')).toHaveTextContent(/已暂停|缓存AI解读/);
+    expect(screen.getByTestId('player-cache-explain-btn')).toHaveAttribute('aria-label', expect.stringMatching(/已暂停|缓存AI解读/));
     expect(screen.queryAllByTestId('cue-caching')).toHaveLength(0);
   });
 

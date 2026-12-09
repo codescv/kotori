@@ -51,9 +51,14 @@ export interface CacheExplainButtonProps {
   /** Idle-state knowledge from the caller (e.g. the transcript's cache probe) to show `已缓存 N/N`. */
   readonly known?: KnownCacheProgress | undefined;
   readonly className?: string | undefined;
+  /**
+   * Icon variant only: `small` matches `<IconButton size="small">` (32px target, 20px glyph) so it can sit
+   * beside a small delete button on dense mobile rows; `medium` (default) matches 40px toolbar icon buttons.
+   */
+  readonly size?: 'small' | 'medium';
 }
 
-export function CacheExplainButton({ target, variant = 'full', known, className, 'data-testid': testId }: CacheExplainButtonProps) {
+export function CacheExplainButton({ target, variant = 'full', size = 'medium', known, className, 'data-testid': testId }: CacheExplainButtonProps) {
   const host = useHost();
   const t = useT();
   const key = aiCacheKey(target);
@@ -75,11 +80,25 @@ export function CacheExplainButton({ target, variant = 'full', known, className,
   };
 
   if (variant === 'icon') {
-    const title = active ? `${label}` : `${t('aiCache.action')} — ${t('aiCache.tooltip')}`;
+    const small = size === 'small';
+    const glyph = small ? 20 : 24;
+    const error = job?.phase === 'error';
+    const title = active
+      ? `${t('aiCache.cancel')} · ${label}`
+      : complete || error
+        ? `${label} — ${t('aiCache.tooltip')}`
+        : `${t('aiCache.action')} — ${t('aiCache.tooltip')}`;
     return (
       <button
         type="button"
-        className={cx('k-icon-btn k-icon-btn--standard k-ai-cache-icon', active && 'is-active', complete && 'is-complete', className)}
+        className={cx(
+          'k-icon-btn k-icon-btn--standard k-ai-cache-icon',
+          small && 'k-icon-btn--small k-ai-cache-icon--small',
+          active && 'is-active',
+          complete && 'is-complete',
+          error && 'is-error',
+          className,
+        )}
         aria-label={active ? `${t('aiCache.cancel')} · ${label}` : label}
         title={title}
         aria-pressed={active}
@@ -88,7 +107,7 @@ export function CacheExplainButton({ target, variant = 'full', known, className,
         onClick={onClick}
         onKeyDown={onKeyDown}
       >
-        {active ? <CircularProgress size={24} value={progress} label={label} /> : <Icon name={complete ? 'check' : 'cacheAi'} size={24} />}
+        {active ? <CircularProgress size={small ? 22 : 24} value={progress} label={label} /> : <Icon name={complete ? 'check' : 'cacheAi'} size={glyph} />}
         {active && progress !== undefined && <span className="k-ai-cache-icon__pct">{Math.round(progress * 100)}</span>}
       </button>
     );

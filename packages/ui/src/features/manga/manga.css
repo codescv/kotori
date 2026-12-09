@@ -2,7 +2,7 @@
 
 /* ---- library ---------------------------------------------------------------- */
 .k-manga-library__series-bar { flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
-.k-volume-card { display: flex; flex-direction: column; }
+.k-volume-card { position: relative; display: flex; flex-direction: column; }
 .k-volume-card__cover { position: relative; aspect-ratio: 5 / 7; background: var(--md-sys-color-surface-container-highest); overflow: hidden; }
 .k-volume-card__cover img { width: 100%; height: 100%; object-fit: cover; display: block; transition: transform var(--md-sys-motion-duration-medium2) var(--md-sys-motion-easing-standard); }
 .k-volume-card:hover .k-volume-card__cover img { transform: scale(1.03); }
@@ -13,6 +13,10 @@
 .k-volume-card__series { color: var(--md-sys-color-primary); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .k-volume-card__meta { font: var(--md-sys-typescale-body-small); }
 .k-volume-card__cache { align-self: flex-start; margin-top: 2px; }
+/* Phone 2-column grid (~170px cards): full-width cache button whose label wraps instead of truncating. */
+.k-shell--compact .k-volume-card__cache { align-self: stretch; white-space: normal; border-radius: 16px; text-align: center; }
+.k-shell--compact .k-volume-card__cache .k-ai-cache-btn__row { justify-content: center; }
+.k-shell--compact .k-volume-card__cache .k-ai-cache-btn__label { overflow: visible; }
 .k-volume-card__remove {
   position: absolute; right: 6px; top: 6px; z-index: 1; opacity: 0;
   background: color-mix(in srgb, var(--md-sys-color-surface) 80%, transparent);
@@ -20,6 +24,9 @@
 }
 .k-volume-card:hover .k-volume-card__remove, .k-volume-card__remove:focus-visible { opacity: 1; }
 @media (hover: none) { .k-volume-card__remove { opacity: 1; } }
+/* Beats `.k-icon-btn { position: relative; background: transparent }` (theme/styles.css may load later), keeping
+   the delete button pinned (on a scrim) to the cover corner instead of dropping into the card flow. */
+.k-volume-card > .k-volume-card__remove { position: absolute; background: color-mix(in srgb, var(--md-sys-color-surface) 80%, transparent); }
 
 /* ---- reader shell -------------------------------------------------------------- */
 .k-reader { display: flex; flex-direction: column; height: 100%; min-height: 0; background: var(--md-sys-color-surface); }

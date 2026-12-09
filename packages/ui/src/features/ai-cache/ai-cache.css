@@ -82,6 +82,10 @@
   color: var(--md-sys-color-primary);
 }
 
+.k-ai-cache-icon.is-error {
+  color: var(--md-sys-color-error);
+}
+
 .k-ai-cache-icon__pct {
   position: absolute;
   inset: 0;
@@ -90,7 +94,14 @@
   justify-content: center;
   font-size: 9px;
   font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
   pointer-events: none;
+}
+
+/* Small icon (32px target / 22px ring) on dense rows: keep the % legible inside the ring. */
+.k-ai-cache-icon--small .k-ai-cache-icon__pct {
+  font-size: 8.5px;
 }
 
 /* Reader: non-blocking floating progress pill over the stage (1-tap cancel). */

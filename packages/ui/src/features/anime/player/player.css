@@ -625,11 +625,23 @@
 .k-continue { display: flex; gap: 16px; align-items: center; padding: 12px; margin-bottom: 20px; }
 .k-continue__cover { width: 72px; aspect-ratio: 5 / 7; object-fit: cover; border-radius: var(--md-sys-shape-corner-small); }
 .k-continue__text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
-.k-series-hero { display: flex; gap: 24px; align-items: flex-start; margin-bottom: 16px; }
-.k-shell--compact .k-series-hero { gap: 14px; }
-.k-series-hero__cover { flex: none; width: 148px; aspect-ratio: 5 / 7; object-fit: cover; border-radius: var(--md-sys-shape-corner-large); box-shadow: var(--md-sys-elevation-2); }
-.k-shell--compact .k-series-hero__cover { width: 96px; }
-.k-series-hero__text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 8px; overflow-wrap: anywhere; }
+/* Series hero: grid so the action bar can sit under the text (desktop) or span the full width (phone). */
+.k-series-hero {
+  display: grid; grid-template-columns: 148px minmax(0, 1fr); grid-template-rows: auto 1fr;
+  column-gap: 24px; row-gap: 8px; align-items: start; margin-bottom: 16px;
+}
+.k-series-hero__cover { grid-column: 1; grid-row: 1 / span 2; width: 148px; aspect-ratio: 5 / 7; object-fit: cover; border-radius: var(--md-sys-shape-corner-large); box-shadow: var(--md-sys-elevation-2); }
+.k-series-hero__text { grid-column: 2; grid-row: 1; min-width: 0; display: flex; flex-direction: column; gap: 8px; overflow-wrap: anywhere; }
+.k-series-hero__actions { grid-column: 2; grid-row: 2; align-self: start; min-width: 0; }
+.k-shell--compact .k-series-hero { grid-template-columns: 96px minmax(0, 1fr); grid-template-rows: auto auto; column-gap: 14px; row-gap: 16px; }
+.k-shell--compact .k-series-hero__cover { grid-row: 1; width: 96px; }
+/* Phone: actions get the whole row under cover + metadata; buttons grow to fill each wrapped line evenly. */
+.k-shell--compact .k-series-hero__actions { grid-column: 1 / -1; grid-row: 2; gap: 8px; }
+.k-shell--compact .k-series-hero__actions .k-btn { flex: 1 1 auto; height: 36px; padding: 0 16px 0 12px; gap: 6px; }
+/* Episode rows: number column stays aligned (1 … 12), and the per-episode actions hug the trailing ▶. */
+.k-episode-num { min-width: 18px; text-align: center; font-variant-numeric: tabular-nums; }
+.k-episode-actions { display: flex; align-items: center; flex-wrap: nowrap; gap: 4px; }
+.k-shell--compact .k-episode-actions { gap: 0; }
 .k-series-hero__desc { margin: 0; font: var(--md-sys-typescale-body-medium); color: var(--md-sys-color-on-surface-variant); line-height: 1.55; white-space: pre-line; }
 .k-series-hero__desc--clamped { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .k-series-hero__expand { border: 0; background: transparent; padding: 2px 0; color: var(--md-sys-color-primary); font: var(--md-sys-typescale-label-medium); cursor: pointer; }

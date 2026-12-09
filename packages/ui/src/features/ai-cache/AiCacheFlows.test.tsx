@@ -31,12 +31,21 @@ describe('SeriesDetail 「缓存AI解读」', () => {
   it('caches one episode from its row without opening the player', async () => {
     const host = await setup();
     const btn = await screen.findByTestId('episode-cache-explain-series-kotori-ep1');
-    expect(btn).toHaveTextContent('缓存AI解读');
+    // Episode rows use the small icon variant (same 32px box as the delete button beside it) instead of a text pill.
+    expect(btn).toHaveClass('k-ai-cache-icon', 'k-icon-btn--small');
+    expect(btn).not.toHaveClass('k-ai-cache-btn');
+    expect(btn).toHaveTextContent('');
+    expect(btn).toHaveAttribute('aria-label', '缓存AI解读');
+    expect(btn).toHaveAttribute('data-phase', 'idle');
+    expect(btn.querySelector('svg.k-icon')).toHaveAttribute('width', '20');
     fireEvent.click(btn);
     expect(useRouteStore.getState().anime.kind).not.toBe('player');
     await waitFor(() => expect(useAiCacheStore.getState().jobs['anime:series-kotori-ep1']?.phase).toBe('done'));
     const job = useAiCacheStore.getState().jobs['anime:series-kotori-ep1']!;
-    expect(screen.getByTestId('episode-cache-explain-series-kotori-ep1')).toHaveTextContent(`已缓存 ${job.totalItems}/${job.totalItems}`);
+    const doneBtn = screen.getByTestId('episode-cache-explain-series-kotori-ep1');
+    expect(doneBtn).toHaveAttribute('aria-label', `已缓存 ${job.totalItems}/${job.totalItems}`);
+    expect(doneBtn).toHaveAttribute('data-phase', 'done');
+    expect(doneBtn).toHaveClass('is-complete');
     expect(host.calls.get('ai.getCachedStatus')).toBe(1);
     expect(host.calls.get('ai.explainBatch')).toBe(Math.ceil(job.totalItems / 8));
     expect(useRouteStore.getState().anime.kind).not.toBe('player');

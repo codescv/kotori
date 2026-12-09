@@ -583,6 +583,14 @@ textarea.k-field__input ~ .k-field__label { top: 18px; }
 .k-list-li--with-action { display: flex; align-items: center; gap: 4px; }
 .k-list-li--with-action > .k-list-item { flex: 1; min-width: 0; }
 .k-list-item__action { flex: none; display: flex; align-items: center; padding-right: 12px; }
+/* Phone: tighter insets so the text column keeps its width; on rows with secondary actions the trailing
+   icon gets a 32px box like the small icon buttons beside it, giving ▶ · actions an even rhythm. */
+.k-shell--compact .k-list-item { gap: 12px; padding-left: 12px; padding-right: 12px; }
+.k-shell--compact .k-list-li--with-action { gap: 0; }
+.k-shell--compact .k-list-li--with-action > .k-list-item { gap: 10px; padding-right: 0; }
+.k-shell--compact .k-list-li--with-action .k-list-item__trailing { min-width: 32px; justify-content: center; }
+.k-shell--compact .k-list-li--with-action .k-list-item__trailing .k-icon { width: 20px; height: 20px; }
+.k-shell--compact .k-list-item__action { padding-right: 0; }
 
 /* ---- menu ------------------------------------------------------------------------ */
 .k-menu-anchor { position: relative; display: inline-flex; }

@@ -253,41 +253,41 @@ export function SeriesDetail({ seriesId }: { readonly seriesId: string }) {
               </div>
             )}
             <span className="k-body-small k-muted">{series.sourcePath}</span>
-            <div className="k-row">
-              <Button variant="tonal" icon="edit" onClick={() => setEditOpen(true)} data-testid="edit-series-btn">
-                {t('anime.series.editInfo')}
-              </Button>
-              <Button
-                variant="tonal"
-                icon="refresh"
-                onClick={() =>
-                  void host.anime
-                    .rescanSeries(seriesId)
-                    .then(() => useAnimeStore.getState().invalidate(host))
-                    .catch((e: unknown) => showSnackbar(errMsg(e), { tone: 'error' }))
-                }
-              >
-                {t('anime.series.rescan')}
-              </Button>
-              <Button
-                variant="tonal"
-                icon="cloud"
-                onClick={() =>
-                  void host.anime
-                    .autoFetchJimaku(seriesId)
-                    .then((tasks) => showSnackbar(t('anime.series.autoJimakuStarted', { count: tasks.length })))
-                    .catch((e: unknown) => showSnackbar(errMsg(e), { tone: 'error' }))
-                }
-              >
-                {t('anime.series.autoJimaku')}
-              </Button>
-              <Button variant="tonal" icon="cacheAi" onClick={cacheWholeSeason} disabled={!episodes || episodes.length === 0} title={t('aiCache.tooltip')} data-testid="series-cache-explain-all">
-                {t('aiCache.actionSeason')}
-              </Button>
-              <Button variant="text" icon="delete" onClick={() => void handleRemoveSeries()} data-testid="remove-series-btn">
-                {t('anime.series.remove')}
-              </Button>
-            </div>
+          </div>
+          <div className="k-row k-series-hero__actions" data-testid="series-hero-actions">
+            <Button variant="tonal" icon="edit" onClick={() => setEditOpen(true)} data-testid="edit-series-btn">
+              {t('anime.series.editInfo')}
+            </Button>
+            <Button
+              variant="tonal"
+              icon="refresh"
+              onClick={() =>
+                void host.anime
+                  .rescanSeries(seriesId)
+                  .then(() => useAnimeStore.getState().invalidate(host))
+                  .catch((e: unknown) => showSnackbar(errMsg(e), { tone: 'error' }))
+              }
+            >
+              {t('anime.series.rescan')}
+            </Button>
+            <Button
+              variant="tonal"
+              icon="cloud"
+              onClick={() =>
+                void host.anime
+                  .autoFetchJimaku(seriesId)
+                  .then((tasks) => showSnackbar(t('anime.series.autoJimakuStarted', { count: tasks.length })))
+                  .catch((e: unknown) => showSnackbar(errMsg(e), { tone: 'error' }))
+              }
+            >
+              {t('anime.series.autoJimaku')}
+            </Button>
+            <Button variant="tonal" icon="cacheAi" onClick={cacheWholeSeason} disabled={!episodes || episodes.length === 0} title={t('aiCache.tooltip')} data-testid="series-cache-explain-all">
+              {t('aiCache.actionSeason')}
+            </Button>
+            <Button variant="text" icon="delete" onClick={() => void handleRemoveSeries()} data-testid="remove-series-btn">
+              {t('anime.series.remove')}
+            </Button>
           </div>
         </section>
       )}
@@ -387,7 +387,7 @@ export function SeriesDetail({ seriesId }: { readonly seriesId: string }) {
             <ListItem
               key={ep.id}
               onClick={() => openAnime({ kind: 'player', seriesId, episodeId: ep.id })}
-              leading={<span className="k-title-medium">{ep.parsedName.episode ?? '–'}</span>}
+              leading={<span className="k-title-medium k-episode-num">{ep.parsedName.episode ?? '–'}</span>}
               headline={
                 <span lang="ja">
                   {displaySeriesTitle && !epTitle.includes(displaySeriesTitle) && (
@@ -410,8 +410,8 @@ export function SeriesDetail({ seriesId }: { readonly seriesId: string }) {
               }
               trailing={<Icon name="play" />}
               action={
-                <span className="k-row" style={{ flexWrap: 'nowrap', gap: 4 }}>
-                  <CacheExplainButton target={episodeCacheTarget(ep)} variant="compact" data-testid={`episode-cache-explain-${ep.id}`} />
+                <span className="k-episode-actions">
+                  <CacheExplainButton target={episodeCacheTarget(ep)} variant="icon" size="small" data-testid={`episode-cache-explain-${ep.id}`} />
                   <IconButton
                     icon="delete"
                     size="small"
