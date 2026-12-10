@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { assertNoHorizontalOverflow, openPresetPage, type ViewportPreset } from './helpers/kotori';
+import { assertNoHorizontalOverflow, captureScoutScreenshot, openPresetPage, type ViewportPreset } from './helpers/kotori';
 
 test.describe('@batch-ai-cache Batch AI Cache', () => {
   test('episode & manga batch cache triggers, global progress bar, cancel, and completion', async ({
@@ -38,6 +38,7 @@ test.describe('@batch-ai-cache Batch AI Cache', () => {
 
       await expect(fast.page.getByTestId('manga-reader')).toHaveCount(0);
       await expect(volCacheBtn).toHaveAttribute('data-phase', 'done', { timeout: 15_000 });
+      await captureScoutScreenshot(fast.page, '01-batch-ai-cache-desktop');
 
       await assertNoHorizontalOverflow(fast.page, 'batch-ai-cache manga');
       fast.errors.assertZeroErrors('batch-ai-cache complete');
@@ -64,6 +65,7 @@ test.describe('@resource-hub Resource Hub', () => {
       await expect(panel).toHaveAttribute('data-active-tab', 'anime');
       const seriesCards = page.getByTestId('anime-series-card');
       await expect(seriesCards.first()).toBeVisible();
+      await captureScoutScreenshot(page, '05-resource-hub-desktop');
       await seriesCards.first().click();
       await expect(page.getByTestId('nyaa-detail-pane')).toBeVisible();
       await expect(page.getByTestId('nyaa-result').first()).toBeVisible();
@@ -125,6 +127,7 @@ test.describe('@navigation-and-settings Navigation & Settings', () => {
       await expect(page.getByTestId('settings-appearance')).toBeVisible();
       await expect(page.getByTestId('settings-media')).toBeVisible();
       await expect(page.getByTestId('settings-about')).toBeVisible();
+      await captureScoutScreenshot(page, '06-navigation-and-settings-desktop');
 
       await page.getByTestId('dict-manage-btn').click();
       await expect(page.getByTestId('dict-manage-dialog')).toBeVisible();

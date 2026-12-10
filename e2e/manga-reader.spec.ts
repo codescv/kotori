@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { assertNoHorizontalOverflow, openPresetPage } from './helpers/kotori';
+import { assertNoHorizontalOverflow, captureScoutScreenshot, openPresetPage } from './helpers/kotori';
 
 test.describe('@manga-reader Manga Reader', () => {
   test('desktop: library -> reader, TOC sheet, outlines toggle, page turn, immersive toggle F', async ({
@@ -79,6 +79,7 @@ test.describe('@manga-reader Manga Reader', () => {
       await expect(firstBlock).not.toHaveClass(/show-outline/);
       await dock.getByTestId('outlines-toggle').tap();
       await expect(firstBlock).toHaveClass(/show-outline/);
+      await captureScoutScreenshot(page, '04-manga-reader-mobile');
 
       // Open TOC BottomSheet -> expand -> verify body scroll works -> dismiss cleanly
       await dock.getByTestId('toc-toggle').tap();

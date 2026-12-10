@@ -1,3 +1,5 @@
+import { mkdirSync } from 'node:fs';
+import { basename, resolve, sep } from 'node:path';
 import { expect, type Browser, type BrowserContext, type Locator, type Page } from '@playwright/test';
 
 export interface ViewportPreset {
@@ -133,4 +135,33 @@ export async function assertWithinViewport(locator: Locator, page: Page, label =
   expect(box.y + box.height, `[${label}] bottom edge overflows (${box.y + box.height} > ${viewport.height})`).toBeLessThanOrEqual(
     viewport.height + 1,
   );
+}
+
+/**
+ * Captures a settled PNG screenshot when `VIBE_SCOUT_MEDIA_DIR` (or
+ * `SCREENSHOT_DIR`) is set; strictly a no-op during normal `pnpm test:e2e` runs.
+ */
+export async function captureScoutScreenshot(page: Page, name: string): Promise<string | null> {
+  const rawDir = (process.env.VIBE_SCOUT_MEDIA_DIR ?? process.env.SCREENSHOT_DIR ?? '').trim();
+  if (!rawDir) return null;
+
+  const resolvedDir = resolve(rawDir);
+  if (/^\/(?:Volumes\/)?google\/src\//.test(resolvedDir)) {
+    throw new Error(`Refusing to write Vibe Scout screenshot inside CitC: ${resolvedDir}`);
+  }
+
+  const safeBase = basename(name.trim()).replace(/[^A-Za-z0-9._-]/g, '_');
+  if (!safeBase || /^\.+$/.test(safeBase)) {
+    throw new Error(`Invalid screenshot name: ${JSON.stringify(name)}`);
+  }
+  const fileName = safeBase.toLowerCase().endsWith('.png') ? safeBase : `${safeBase}.png`;
+  const outPath = resolve(resolvedDir, fileName);
+  if (!outPath.startsWith(`${resolvedDir}${sep}`)) {
+    throw new Error(`Screenshot path escaped target directory: ${outPath}`);
+  }
+
+  mkdirSync(resolvedDir, { recursive: true, mode: 0o700 });
+  await page.evaluate(() => document.fonts?.ready).catch(() => undefined);
+  await page.screenshot({ path: outPath, fullPage: false, animations: 'disabled' });
+  return outPath;
 }

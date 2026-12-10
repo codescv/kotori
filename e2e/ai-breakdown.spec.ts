@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { assertNoHorizontalOverflow, openPresetPage } from './helpers/kotori';
+import { assertNoHorizontalOverflow, captureScoutScreenshot, openPresetPage } from './helpers/kotori';
 
 test.describe('@ai-breakdown AI Breakdown', () => {
   test('anime subtitle cue click -> breakdown opens, chunk/vocab highlight syncs, closes via Escape', async ({
@@ -53,6 +53,7 @@ test.describe('@ai-breakdown AI Breakdown', () => {
       await expect(activeChunk).toHaveAttribute('data-chunk-id', targetChunkId ?? '');
       await expect(activeChunk).toHaveAttribute('aria-current', 'true');
       expect(await page.getByTestId('breakdown-sentence').locator('.k-glyph.is-hl').count()).toBeGreaterThan(0);
+      await captureScoutScreenshot(page, '03-ai-breakdown-desktop');
 
       // Escape closes breakdown (returns SideSheet to transcript tab)
       await page.keyboard.press('Escape');

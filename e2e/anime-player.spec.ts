@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { assertNoHorizontalOverflow, assertWithinViewport, openPresetPage } from './helpers/kotori';
+import { assertNoHorizontalOverflow, assertWithinViewport, captureScoutScreenshot, openPresetPage } from './helpers/kotori';
 
 test.describe('@anime-player Anime Player', () => {
   test('desktop: library -> series -> player, overlay cue, blind toggle B, menus within viewport, transcript', async ({
@@ -95,6 +95,7 @@ test.describe('@anime-player Anime Player', () => {
       await page.keyboard.press('Space');
       await expect(page.getByTestId('overlay-cue').first()).toBeVisible();
       await page.keyboard.press('Space');
+      await captureScoutScreenshot(page, '02-anime-player-sidecar');
 
       // Blind toggle button works in compact portrait/sidecar
       await page.getByTestId('blind-toggle').click();
