@@ -3,10 +3,13 @@ import { resolve } from 'node:path';
 import { act, cleanup, fireEvent, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { renderWithHost, resetStores } from '../../test/utils';
+import { useSettingsStore } from '../../stores/settings';
 import { CacheExplainButton } from './CacheExplainButton';
 import { aiCacheKey, useAiCacheStore, type AiCacheJob, type AiCachePhase, type AiCacheTarget } from './useAiCacheStore';
 
 const aiCacheCss = readFileSync(resolve(import.meta.dirname, './ai-cache.css'), 'utf8');
+const mangaCss = readFileSync(resolve(import.meta.dirname, '../manga/manga.css'), 'utf8');
+const themeStylesCss = readFileSync(resolve(import.meta.dirname, '../../theme/styles.css'), 'utf8');
 
 const title = 'ぼっち・ざ・ろっく！ #1';
 const target: AiCacheTarget = { kind: 'anime', episodeId: 'series-kotori-ep1', title };
@@ -121,5 +124,26 @@ describe('CacheExplainButton variant="icon"', () => {
     expect(btn).toHaveClass('k-ai-cache-btn', 'k-ai-cache-btn--compact');
     expect(btn).not.toHaveClass('k-icon-btn--small');
     expect(btn).toHaveTextContent('缓存AI解读');
+  });
+
+  it('keeps MangaLibrary card cache labels untruncated and widens expanded library cards', () => {
+    expect(themeStylesCss).toMatch(/\.k-shell--expanded\s+\.k-grid-cards\s*\{[^}]*minmax\(208px,\s*1fr\)/s);
+    expect(mangaCss).toMatch(/\.k-volume-card\s+\.k-volume-card__cache\s*\{[^}]*white-space:\s*normal;/s);
+    expect(mangaCss).toMatch(/\.k-volume-card\s+\.k-volume-card__cache\s+\.k-ai-cache-btn__label\s*\{[^}]*overflow:\s*visible;/s);
+  });
+
+  it('uses concise compact action copy in en while keeping full copy on full buttons', () => {
+    act(() => {
+      const s = useSettingsStore.getState().settings;
+      useSettingsStore.setState({ settings: { ...s, ui: { ...s.ui, locale: 'en' } } });
+    });
+    renderWithHost(
+      <>
+        <CacheExplainButton target={target} variant="compact" data-testid="btn-compact" />
+        <CacheExplainButton target={target} variant="full" data-testid="btn-full" />
+      </>,
+    );
+    expect(screen.getByTestId('btn-compact')).toHaveTextContent('Cache AI');
+    expect(screen.getByTestId('btn-full')).toHaveTextContent('Cache AI explanations');
   });
 });

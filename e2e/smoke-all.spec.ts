@@ -30,16 +30,60 @@ test.describe('@batch-ai-cache Batch AI Cache', () => {
     }
 
     // With latency=0, verify manga volume card batch cache completes without opening reader
+    // and keeps every volume card's cache button label fully visible without ellipsis truncation.
     const fast = await openPresetPage(browser, 'desktop', '/?tab=manga&latency=0', baseURL);
     try {
       const volCacheBtn = fast.page.getByTestId('volume-cache-explain-vol-houkago-1');
+      const rawCacheBtn = fast.page.getByTestId('volume-cache-explain-vol-hoshikuzu-raw-1');
       await expect(volCacheBtn).toBeVisible();
+      await expect(rawCacheBtn).toBeVisible();
+
+      const assertVolumeCardButtonsUntruncated = async (label: string) => {
+        const metrics = await fast.page.evaluate(() =>
+          [...document.querySelectorAll<HTMLElement>('.k-volume-card')].map((card) => {
+            const btn = card.querySelector<HTMLElement>('.k-volume-card__cache');
+            const text = btn?.querySelector<HTMLElement>('.k-ai-cache-btn__label');
+            const cardRect = card.getBoundingClientRect();
+            const btnRect = btn?.getBoundingClientRect();
+            const textStyle = text ? getComputedStyle(text) : null;
+            return {
+              id: card.dataset['testid'] ?? '',
+              labelText: text?.textContent?.trim() ?? '',
+              scrollWidth: text?.scrollWidth ?? 0,
+              clientWidth: text?.clientWidth ?? 0,
+              textOverflow: textStyle?.textOverflow ?? '',
+              btnRight: btnRect?.right ?? 0,
+              cardRight: cardRect.right,
+              btnHeight: btnRect?.height ?? 0,
+            };
+          }),
+        );
+        expect(metrics.length, `[${label}] expected 2 manga cards`).toBe(2);
+        for (const m of metrics) {
+          expect(m.labelText.length, `[${label}] ${m.id} empty label`).toBeGreaterThan(0);
+          expect(
+            m.scrollWidth,
+            `[${label}] ${m.id} label "${m.labelText}" clipped (${m.scrollWidth} > ${m.clientWidth})`,
+          ).toBeLessThanOrEqual(m.clientWidth + 1);
+          expect(m.textOverflow, `[${label}] ${m.id} should not use ellipsis`).not.toBe('ellipsis');
+          expect(m.btnRight, `[${label}] ${m.id} button overflows card`).toBeLessThanOrEqual(m.cardRight + 1);
+          expect(m.btnHeight, `[${label}] ${m.id} desktop idle/done label should stay single-line`).toBeLessThanOrEqual(32);
+        }
+      };
+
       await volCacheBtn.click();
 
       await expect(fast.page.getByTestId('manga-reader')).toHaveCount(0);
       await expect(volCacheBtn).toHaveAttribute('data-phase', 'done', { timeout: 15_000 });
+      await assertVolumeCardButtonsUntruncated('desktop light');
       await captureScoutScreenshot(fast.page, '01-batch-ai-cache-desktop');
 
+      await fast.page.emulateMedia({ colorScheme: 'dark' });
+      await expect(fast.page.locator('html')).toHaveAttribute('data-theme', 'dark');
+      await assertVolumeCardButtonsUntruncated('desktop dark');
+      await assertNoHorizontalOverflow(fast.page, 'batch-ai-cache manga dark');
+
+      await fast.page.emulateMedia({ colorScheme: 'light' });
       await assertNoHorizontalOverflow(fast.page, 'batch-ai-cache manga');
       fast.errors.assertZeroErrors('batch-ai-cache complete');
     } finally {

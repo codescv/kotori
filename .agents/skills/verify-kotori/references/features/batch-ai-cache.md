@@ -29,6 +29,7 @@ watches:
 - `AiCacheGlobalBar` hides when the only active job matches the currently open `Player` (`anime:<episodeId>`) or `Reader` (`manga:<volumeId>`), and reappears immediately upon navigating to another screen.
 - When a job ends or is cancelled mid-chunk, `cachingTags` clears completely so no transcript row remains stuck on `◌` (`cue-caching`).
 - Button exposes `data-phase` (`idle` | `queued` | `checking` | `ocr` | `explaining` | `done` | `cancelled` | `error`) and transitions to `done` with check icon once complete.
+- Manga library volume-card cache buttons (`volume-cache-explain-<id>`) keep their labels fully legible without ellipsis clipping across expanded desktop (`>= 208px` cards) and compact viewports.
 
 ## Gotchas
 - Requires `settings.ai.cacheEnabled === true`; if disabled, `runJob` transitions the job to `error` and shows an error snackbar.

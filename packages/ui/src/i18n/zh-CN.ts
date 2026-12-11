@@ -114,6 +114,7 @@ export const zhCN = {
   'transcript.cached': '已缓存AI解读 · 点击 0ms 秒开',
   'transcript.caching': '正在缓存AI解读…',
   'aiCache.action': '缓存AI解读',
+  'aiCache.actionCompact': '缓存AI解读',
   'aiCache.actionSeason': '缓存全季解读',
   'aiCache.tooltip': '批量缓存整集视频 / 整本漫画的 AI 解读，之后点击任意句子 0ms 秒开（已缓存的句子不再消耗 Token）',
   'aiCache.queued': '排队中… (取消)',

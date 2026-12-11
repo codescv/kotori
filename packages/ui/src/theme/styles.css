@@ -237,6 +237,7 @@ button:disabled { cursor: default; }
 .k-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .k-stack { display: flex; flex-direction: column; gap: 12px; }
 .k-grid-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(168px, 1fr)); gap: 16px; }
+.k-shell--expanded .k-grid-cards { grid-template-columns: repeat(auto-fill, minmax(208px, 1fr)); }
 .k-empty { padding: 48px 16px; text-align: center; color: var(--md-sys-color-on-surface-variant); }
 .k-error-text { color: var(--md-sys-color-error); }
 

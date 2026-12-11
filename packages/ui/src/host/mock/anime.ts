@@ -212,9 +212,61 @@ function makeSeries(
   };
 }
 
+const COVER_VIEW_W = 300;
+const COVER_PAD_X = 32;
+const COVER_MAX_TEXT_W = COVER_VIEW_W - COVER_PAD_X * 2;
+
+function estimateCoverTextUnits(text: string): number {
+  let units = 0;
+  for (const ch of Array.from(text)) {
+    const cp = ch.codePointAt(0) ?? 0;
+    if (/\s/.test(ch)) units += 0.35;
+    else if (cp > 0xff) units += 1;
+    else units += 0.62;
+  }
+  return Math.max(1, units);
+}
+
+function splitCoverTitle(title: string): readonly [string, string?] {
+  const trimmed = title.trim();
+  const paren = /^(.+?)([（(][^）)]+[）)])$/.exec(trimmed);
+  if (paren?.[1] && paren[2]) {
+    return [paren[1].trim(), paren[2].trim()];
+  }
+  const parts = trimmed.split(/\s+/).filter(Boolean);
+  if (parts.length === 2 && parts[0] && parts[1]) {
+    return [parts[0], parts[1]];
+  }
+  if (parts.length > 2 && estimateCoverTextUnits(trimmed) * 26 > COVER_MAX_TEXT_W) {
+    let bestIdx = 1;
+    let bestDiff = Infinity;
+    for (let i = 1; i < parts.length; i++) {
+      const left = estimateCoverTextUnits(parts.slice(0, i).join(' '));
+      const right = estimateCoverTextUnits(parts.slice(i).join(' '));
+      const diff = Math.abs(left - right);
+      if (diff < bestDiff) {
+        bestDiff = diff;
+        bestIdx = i;
+      }
+    }
+    return [parts.slice(0, bestIdx).join(' '), parts.slice(bestIdx).join(' ')];
+  }
+  return [trimmed];
+}
+
+function fitCoverFontSize(text: string, maxSize: number, minSize = 11): number {
+  const fitted = Math.floor(COVER_MAX_TEXT_W / estimateCoverTextUnits(text));
+  return Math.max(minSize, Math.min(maxSize, fitted));
+}
+
 /** Minimal poster art as an SVG data URL (no binary assets in the repo). */
 export function coverSvg(title: string, color: string): string {
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="300" height="420" viewBox="0 0 300 420"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="${color}"/><stop offset="1" stop-color="#1d2420"/></linearGradient></defs><rect width="300" height="420" fill="url(#g)"/><circle cx="220" cy="110" r="58" fill="#ffffff" opacity=".18"/><circle cx="80" cy="330" r="90" fill="#000" opacity=".12"/><text x="150" y="250" font-family="'Noto Sans JP',sans-serif" font-size="30" font-weight="700" fill="#fff" text-anchor="middle">${escapeXml(title)}</text></svg>`;
+  const [main, sub] = splitCoverTitle(title);
+  const mainSize = fitCoverFontSize(main, 26);
+  const textNodes = sub
+    ? `<text x="150" y="232" font-family="'Noto Sans JP',sans-serif" font-size="${mainSize}" font-weight="700" fill="#fff" text-anchor="middle">${escapeXml(main)}</text><text x="150" y="268" font-family="'Noto Sans JP',sans-serif" font-size="${fitCoverFontSize(sub, 18)}" font-weight="600" fill="#fff" fill-opacity="0.88" text-anchor="middle">${escapeXml(sub)}</text>`
+    : `<text x="150" y="248" font-family="'Noto Sans JP',sans-serif" font-size="${mainSize}" font-weight="700" fill="#fff" text-anchor="middle">${escapeXml(main)}</text>`;
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="300" height="420" viewBox="0 0 300 420"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="${color}"/><stop offset="1" stop-color="#1d2420"/></linearGradient></defs><rect width="300" height="420" fill="url(#g)"/><circle cx="220" cy="110" r="58" fill="#ffffff" opacity=".18"/><circle cx="80" cy="330" r="90" fill="#000" opacity=".12"/>${textNodes}</svg>`;
   return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
 }
 

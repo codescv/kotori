@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { HostEvent, PlatformHost } from '@kotori/core';
+import { coverSvg } from './mock/anime';
 import { createMockPlatformHost } from './mock-host';
 
 describe('createMockPlatformHost', () => {
@@ -90,5 +91,29 @@ describe('createMockPlatformHost', () => {
     });
     expect(res.text).toBe('行かなきゃ');
     expect(res.explanation?.chunks[0]?.spokenEvolution).toBeDefined();
+  });
+
+  it('generates coverSvg titles with horizontal inset and balanced multi-line splits', () => {
+    const decodeSvg = (url: string): string => decodeURIComponent(url.split(',')[1] ?? '');
+    const extractTextNodes = (svg: string) =>
+      [...svg.matchAll(/<text[^>]*font-size="(\d+)"[^>]*>([^<]+)<\/text>/g)].map((m) => ({
+        fontSize: Number(m[1]),
+        text: m[2] ?? '',
+      }));
+
+    const vol1 = extractTextNodes(decodeSvg(coverSvg('放課後ノート 第1巻', '#8ab49a')));
+    expect(vol1).toHaveLength(2);
+    expect(vol1.map((n) => n.text)).toEqual(['放課後ノート', '第1巻']);
+    expect(vol1[0]!.fontSize).toBeLessThanOrEqual(26);
+    expect(vol1[0]!.text.length * vol1[0]!.fontSize).toBeLessThanOrEqual(236);
+
+    const vol2 = extractTextNodes(decodeSvg(coverSvg('星屑ラジオ（原画）', '#7d8fc9')));
+    expect(vol2).toHaveLength(2);
+    expect(vol2.map((n) => n.text)).toEqual(['星屑ラジオ', '（原画）']);
+    expect(vol2[0]!.text.length * vol2[0]!.fontSize).toBeLessThanOrEqual(236);
+
+    const longSingle = extractTextNodes(decodeSvg(coverSvg('とても長い日本語のタイトルテスト', '#8ab49a')));
+    expect(longSingle).toHaveLength(1);
+    expect(longSingle[0]!.text.length * longSingle[0]!.fontSize).toBeLessThanOrEqual(236);
   });
 });

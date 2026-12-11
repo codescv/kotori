@@ -113,6 +113,7 @@ export const en: Messages = {
   'transcript.cached': 'AI explanation cached · opens instantly',
   'transcript.caching': 'Caching AI explanation…',
   'aiCache.action': 'Cache AI explanations',
+  'aiCache.actionCompact': 'Cache AI',
   'aiCache.actionSeason': 'Cache whole season',
   'aiCache.tooltip': 'Batch-cache AI explanations for the whole episode / volume so every line opens instantly (cached lines cost no tokens)',
   'aiCache.queued': 'Queued… (cancel)',

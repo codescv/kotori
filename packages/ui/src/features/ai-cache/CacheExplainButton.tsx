@@ -19,11 +19,11 @@ export interface KnownCacheProgress {
 }
 
 /** Human label for a job state (or the idle state). */
-export function aiCacheLabel(job: AiCacheJob | undefined, t: Translate, known?: KnownCacheProgress): string {
+export function aiCacheLabel(job: AiCacheJob | undefined, t: Translate, known?: KnownCacheProgress, compact = false): string {
   if (!job || (job.phase === 'cancelled' && job.totalItems === 0) || job.phase === 'error') {
     if (job?.phase === 'error') return t('aiCache.error');
     if (known && known.total > 0 && known.done >= known.total) return t('aiCache.done', { done: known.done, total: known.total });
-    return t('aiCache.action');
+    return compact ? t('aiCache.actionCompact') : t('aiCache.action');
   }
   switch (job.phase) {
     case 'queued':
@@ -66,7 +66,7 @@ export function CacheExplainButton({ target, variant = 'full', size = 'medium', 
   const toggle = useAiCacheStore((s) => s.toggle);
   const active = isActivePhase(job?.phase);
   const complete = (job?.phase === 'done' && job.failedItems === 0) || (!job && known !== undefined && known.total > 0 && known.done >= known.total);
-  const label = aiCacheLabel(job, t, known);
+  const label = aiCacheLabel(job, t, known, variant === 'compact');
   const progress = job ? jobProgress(job) : undefined;
 
   const onClick = (e: MouseEvent<HTMLButtonElement>): void => {

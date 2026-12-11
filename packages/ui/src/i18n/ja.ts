@@ -113,6 +113,7 @@ export const ja: Messages = {
   'transcript.cached': 'AI解説キャッシュ済み · 即座に表示',
   'transcript.caching': 'AI解説をキャッシュ中…',
   'aiCache.action': 'AI解説をキャッシュ',
+  'aiCache.actionCompact': 'AI解説キャッシュ',
   'aiCache.actionSeason': '全話をキャッシュ',
   'aiCache.tooltip': 'エピソード／巻全体のAI解説を一括キャッシュし、どの文も即座に開けます（キャッシュ済みの文はトークン不要）',
   'aiCache.queued': '待機中… (キャンセル)',
