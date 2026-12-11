@@ -63,9 +63,32 @@ test.describe('@resource-hub Resource Hub', () => {
       // 1. Anime (Nyaa) sub-tab
       await tabs.nth(1).click();
       await expect(panel).toHaveAttribute('data-active-tab', 'anime');
+      const modeBar = page.getByTestId('nyaa-mode-bar');
+      await expect(modeBar).toBeVisible();
+      const modeRadios = modeBar.getByRole('radio');
+      await expect(modeRadios).toHaveCount(2);
+      await expect(modeRadios.nth(0)).toHaveAttribute('aria-checked', 'true');
+      const nyaaSearchLabel = page.locator('.k-dl-search__bar .k-field__label').first();
+      await expect(nyaaSearchLabel).toContainText(/Search anime|搜索番剧|アニメ作品を検索/);
+      const sortBar = page.getByTestId('nyaa-series-sort-bar');
+      await expect(sortBar).toBeVisible();
       const seriesCards = page.getByTestId('anime-series-card');
       await expect(seriesCards.first()).toBeVisible();
       await captureScoutScreenshot(page, '05-resource-hub-desktop');
+
+      // Sorting reorders series list; switching to direct torrent mode updates placeholder and hides series sort bar
+      const sortButtons = sortBar.getByRole('button');
+      await sortButtons.nth(1).click();
+      await expect(sortButtons.nth(1)).toHaveAttribute('aria-pressed', 'true');
+      await sortButtons.nth(0).click();
+      await modeRadios.nth(1).click();
+      await expect(modeRadios.nth(1)).toHaveAttribute('aria-checked', 'true');
+      await expect(nyaaSearchLabel).toContainText(/Search Nyaa|搜索 Nyaa|Nyaa を検索/);
+      await expect(sortBar).toHaveCount(0);
+      await modeRadios.nth(0).click();
+      await expect(nyaaSearchLabel).toContainText(/Search anime|搜索番剧|アニメ作品を検索/);
+      await expect(sortBar).toBeVisible();
+
       await seriesCards.first().click();
       await expect(page.getByTestId('nyaa-detail-pane')).toBeVisible();
       await expect(page.getByTestId('nyaa-result').first()).toBeVisible();
@@ -98,6 +121,23 @@ test.describe('@resource-hub Resource Hub', () => {
       await context.close();
     }
   });
+
+  for (const preset of ['mobile', 'sidecar'] as readonly ViewportPreset['name'][]) {
+    test(`anime resource hub mode switcher & sort bar layout (${preset})`, async ({ browser, baseURL }) => {
+      const { context, page, errors } = await openPresetPage(browser, preset, '/?tab=downloads&latency=0', baseURL);
+      try {
+        await page.locator('[role="tablist"] [role="tab"]').nth(1).click();
+        await expect(page.getByTestId('downloads-tabpanel')).toHaveAttribute('data-active-tab', 'anime');
+        await expect(page.getByTestId('nyaa-mode-bar')).toBeVisible();
+        await expect(page.getByTestId('nyaa-series-sort-bar')).toBeVisible();
+        await expect(page.getByTestId('anime-series-card').first()).toBeVisible();
+        await assertNoHorizontalOverflow(page, `resource-hub ${preset}`);
+        errors.assertZeroErrors(`resource-hub ${preset}`);
+      } finally {
+        await context.close();
+      }
+    });
+  }
 });
 
 test.describe('@navigation-and-settings Navigation & Settings', () => {

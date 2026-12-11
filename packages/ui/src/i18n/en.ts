@@ -247,6 +247,7 @@ export const en: Messages = {
   'downloads.peers': '{peers} peers',
   'downloads.eta': '{eta} left',
   'downloads.nyaa.placeholder': 'Search Nyaa (e.g. Frieren 1080p)',
+  'downloads.nyaa.seriesPlaceholder': 'Search anime (e.g. Frieren, Bocchi)',
   'downloads.nyaa.trustedOnly': 'Trusted only',
   'downloads.nyaa.download': 'Download',
   'downloads.nyaa.openMagnet': 'Open magnet link in an external app',
@@ -613,6 +614,7 @@ export const en: Messages = {
   'manga.toc.currentPage': 'Current',
   'manga.toc.noDialogue': '(No dialogue / illustration)',
 
+  'downloads.sortBy': 'Sort',
   'downloads.sortDefault': 'Default',
   'downloads.sortScore': 'Top rated',
   'downloads.sortUpdated': 'Recently updated',
@@ -641,6 +643,7 @@ export const en: Messages = {
   'downloads.nyaa.sortDownloads': 'Downloads',
   'downloads.nyaa.filterInSeries': 'Filter torrents in this series (e.g. Judas / VCB / 1080p / 01)',
   'downloads.nyaa.remake': 'Remake',
+  'downloads.nyaa.modeAria': 'Browse mode',
   'downloads.nyaa.modeSeries': 'Discover anime',
   'downloads.nyaa.modeDirect': 'Direct torrent search',
   'downloads.nyaa.seriesSortPopularity': 'Popular',

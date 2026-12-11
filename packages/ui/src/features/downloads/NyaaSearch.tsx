@@ -25,6 +25,7 @@ import { Chip } from '../../components/m3/Chip';
 import { Icon } from '../../components/m3/Icon';
 import { IconButton } from '../../components/m3/IconButton';
 import { LinearProgress } from '../../components/m3/Progress';
+import { SegmentedButton } from '../../components/m3/SegmentedButton';
 import { TabPager, useTabPager } from '../../components/m3/TabPager';
 import { useTabSwipe } from '../../components/m3/Tabs';
 import { useIsInactiveTabSlide } from '../../components/m3/tabSlideContext';
@@ -724,7 +725,22 @@ export function NyaaSearch() {
 
   return (
     <section className="k-dl-search" data-detail-tab={selectedSeries ? detailTab : undefined} {...detailSwipe}>
-      {/* Top Search Bar */}
+      {/* Primary Mode Switcher: 1. 番剧发现 (Fushi 2-stage) vs 2. 直接搜种子 */}
+      <div className="k-dl-mode-bar" data-testid="nyaa-mode-bar">
+        <SegmentedButton<SearchMode>
+          dense
+          label={t('downloads.nyaa.modeAria')}
+          value={searchMode}
+          onChange={switchSearchMode}
+          className="k-dl-mode-segmented"
+          segments={[
+            { value: 'series', label: t('downloads.nyaa.modeSeries'), icon: 'movie' },
+            { value: 'direct', label: t('downloads.nyaa.modeDirect'), icon: 'magnet' },
+          ]}
+        />
+      </div>
+
+      {/* Top Search Bar (label dynamically adapts to active browse mode) */}
       <form
         className="k-dl-search__bar"
         onSubmit={(e) => {
@@ -733,7 +749,11 @@ export function NyaaSearch() {
         }}
       >
         <TextField
-          label={t('downloads.nyaa.placeholder')}
+          label={
+            searchMode === 'series'
+              ? t('downloads.nyaa.seriesPlaceholder')
+              : t('downloads.nyaa.placeholder')
+          }
           value={query}
           onValueChange={setQuery}
           leadingIcon="search"
@@ -744,46 +764,40 @@ export function NyaaSearch() {
         </Button>
       </form>
 
-      {/* Mode Switcher Bar: 1. 番剧发现 (Fushi 2-stage) vs 2. 直接搜种子 */}
-      <div className="k-row k-dl-sort-bar">
-        <Chip
-          kind="filter"
-          selected={searchMode === 'series'}
-          onClick={() => switchSearchMode('series')}
-        >
-          {t('downloads.nyaa.modeSeries')}
-        </Chip>
-        <Chip
-          kind="filter"
-          selected={searchMode === 'direct'}
-          onClick={() => switchSearchMode('direct')}
-        >
-          {t('downloads.nyaa.modeDirect')}
-        </Chip>
-
-        {searchMode === 'series' && !selectedSeries && (
-          <>
-            <span className="k-dl-sort-divider" aria-hidden="true" />
-            <Chip kind="filter" selected={seriesSort === 'popularity'} onClick={() => setSeriesSort('popularity')}>
-              {t('downloads.nyaa.seriesSortPopularity')}
-            </Chip>
-            <Chip kind="filter" selected={seriesSort === 'score'} onClick={() => setSeriesSort('score')}>
-              {t('downloads.sortScore')}
-            </Chip>
-            <Chip kind="filter" selected={seriesSort === 'year'} onClick={() => setSeriesSort('year')}>
-              {t('downloads.nyaa.seriesSortYear')}
-            </Chip>
-            <Chip kind="filter" selected={seriesSort === 'name'} onClick={() => setSeriesSort('name')}>
-              {t('downloads.sortNameAZ')}
-            </Chip>
-            <span className="k-dl-count-badge">
-              {hasSearchedSeries
-                ? t('downloads.nyaa.seriesMatchedCount', { count: sortedSeriesList.length })
-                : t('downloads.nyaa.seriesTrendingCount', { count: sortedSeriesList.length })}
-            </span>
-          </>
-        )}
-      </div>
+      {/* Secondary Series Sort & Count Bar (Stage 1 only) */}
+      {searchMode === 'series' && !selectedSeries && (
+        <div className="k-dl-list-bar" data-testid="nyaa-series-sort-bar">
+          <span className="k-dl-sort-label">
+            <Icon name="sort" size={16} />
+            <span>{t('downloads.sortBy')}</span>
+          </span>
+          <div className="k-dl-sort-options" role="group" aria-label={t('downloads.sortBy')}>
+            {(
+              [
+                ['popularity', 'downloads.nyaa.seriesSortPopularity'],
+                ['score', 'downloads.sortScore'],
+                ['year', 'downloads.nyaa.seriesSortYear'],
+                ['name', 'downloads.sortNameAZ'],
+              ] as const
+            ).map(([value, key]) => (
+              <button
+                key={value}
+                type="button"
+                className={`k-dl-sort-btn${seriesSort === value ? ' is-selected' : ''}`}
+                aria-pressed={seriesSort === value}
+                onClick={() => setSeriesSort(value)}
+              >
+                {t(key)}
+              </button>
+            ))}
+          </div>
+          <span className="k-dl-count-badge">
+            {hasSearchedSeries
+              ? t('downloads.nyaa.seriesMatchedCount', { count: sortedSeriesList.length })
+              : t('downloads.nyaa.seriesTrendingCount', { count: sortedSeriesList.length })}
+          </span>
+        </div>
+      )}
 
       {(loading || seriesLoading) && <LinearProgress label={t('common.loading')} />}
       {error && <p className="k-error-text">{t('common.error', { message: error })}</p>}

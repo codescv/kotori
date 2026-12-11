@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { DownloadRequest } from '@kotori/core';
 import { HostProvider } from '../../host/HostContext';
 import { createMockPlatformHost, type MockPlatformHost } from '../../host/mock-host';
@@ -17,7 +17,7 @@ function setup(opts: Parameters<typeof createMockPlatformHost>[0] = {}): MockPla
 }
 
 const searchDirect = async (q: string): Promise<HTMLElement[]> => {
-  fireEvent.click(screen.getByRole('button', { name: '直接搜种子' }));
+  fireEvent.click(screen.getByRole('radio', { name: '直接搜种子' }));
   fireEvent.change(screen.getByLabelText('搜索 Nyaa（如：Frieren 1080p）'), { target: { value: q } });
   fireEvent.click(screen.getByRole('button', { name: '搜索' }));
   return screen.findAllByTestId('nyaa-result');
@@ -27,13 +27,52 @@ beforeEach(() => useDownloadsStore.getState().reset());
 afterEach(() => cleanup());
 
 describe('NyaaSearch', () => {
+  it('separates browse mode segmented control from series sort bar and adapts search placeholder per mode', () => {
+    setup();
+
+    const modeBar = screen.getByTestId('nyaa-mode-bar');
+    const modeGroup = within(modeBar).getByRole('radiogroup', { name: '浏览模式' });
+    const seriesRadio = within(modeGroup).getByRole('radio', { name: '番剧系列探索' });
+    const directRadio = within(modeGroup).getByRole('radio', { name: '直接搜种子' });
+    expect(seriesRadio).toHaveAttribute('aria-checked', 'true');
+    expect(directRadio).toHaveAttribute('aria-checked', 'false');
+
+    // Discovery mode shows anime-oriented placeholder & secondary series sort bar
+    expect(screen.getByLabelText('搜索番剧（如：芙莉莲、孤独摇滚）')).toBeInTheDocument();
+    expect(screen.queryByLabelText('搜索 Nyaa（如：Frieren 1080p）')).not.toBeInTheDocument();
+
+    const sortBar = screen.getByTestId('nyaa-series-sort-bar');
+    const byPopularity = within(sortBar).getByRole('button', { name: '按热度' });
+    const byScore = within(sortBar).getByRole('button', { name: '评分最高' });
+    expect(byPopularity).toHaveAttribute('aria-pressed', 'true');
+    expect(byScore).toHaveAttribute('aria-pressed', 'false');
+
+    fireEvent.click(byScore);
+    expect(byScore).toHaveAttribute('aria-pressed', 'true');
+    expect(byPopularity).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.getAllByTestId('anime-series-card')[0]).toHaveTextContent('葬送のフリーレン');
+
+    // Switching to direct mode updates search placeholder to torrent format and hides series sort bar
+    fireEvent.click(directRadio);
+    expect(directRadio).toHaveAttribute('aria-checked', 'true');
+    expect(seriesRadio).toHaveAttribute('aria-checked', 'false');
+    expect(screen.getByLabelText('搜索 Nyaa（如：Frieren 1080p）')).toBeInTheDocument();
+    expect(screen.queryByLabelText('搜索番剧（如：芙莉莲、孤独摇滚）')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('nyaa-series-sort-bar')).not.toBeInTheDocument();
+
+    // Switching back restores discovery placeholder & sort bar
+    fireEvent.click(seriesRadio);
+    expect(screen.getByLabelText('搜索番剧（如：芙莉莲、孤独摇滚）')).toBeInTheDocument();
+    expect(screen.getByTestId('nyaa-series-sort-bar')).toBeInTheDocument();
+  });
+
   it('Stage 1 -> Stage 2: searches Bocchi series list, opens Series Detail, and ranks [Judas] Bocchi the Rock! #1', async () => {
     const host = setup({ settings: { anime: { jimakuApiKey: 'jk' } } });
     const spy = vi.spyOn(host.downloads, 'searchNyaa');
 
     // Stage 1: Search for 'bocchi' -> narrows from 12 trending cards to 2 matching Bocchi series cards
     expect(screen.getAllByTestId('anime-series-card')).toHaveLength(12);
-    fireEvent.change(screen.getByLabelText('搜索 Nyaa（如：Frieren 1080p）'), { target: { value: 'bocchi' } });
+    fireEvent.change(screen.getByLabelText('搜索番剧（如：芙莉莲、孤独摇滚）'), { target: { value: 'bocchi' } });
     fireEvent.click(screen.getByRole('button', { name: '搜索' }));
 
     await screen.findByText('匹配 2 部番剧');

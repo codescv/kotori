@@ -249,6 +249,7 @@ export const zhCN = {
   'downloads.peers': '{peers} 个节点',
   'downloads.eta': '剩余 {eta}',
   'downloads.nyaa.placeholder': '搜索 Nyaa（如：Frieren 1080p）',
+  'downloads.nyaa.seriesPlaceholder': '搜索番剧（如：芙莉莲、孤独摇滚）',
   'downloads.nyaa.trustedOnly': '仅可信',
   'downloads.nyaa.download': '下载',
   'downloads.nyaa.openMagnet': '用外部应用打开磁力链接',
@@ -617,6 +618,7 @@ export const zhCN = {
   'manga.toc.currentPage': '当前页',
   'manga.toc.noDialogue': '（无台词 / 插画页）',
 
+  'downloads.sortBy': '排序',
   'downloads.sortDefault': '默认排序',
   'downloads.sortScore': '评分最高',
   'downloads.sortUpdated': '最近更新',
@@ -645,6 +647,7 @@ export const zhCN = {
   'downloads.nyaa.sortDownloads': '按完成量',
   'downloads.nyaa.filterInSeries': '在当前番剧种子中筛选（如：Judas / VCB / 1080p / 01）',
   'downloads.nyaa.remake': '重制',
+  'downloads.nyaa.modeAria': '浏览模式',
   'downloads.nyaa.modeSeries': '番剧系列探索',
   'downloads.nyaa.modeDirect': '直接搜种子',
   'downloads.nyaa.seriesSortPopularity': '按热度',

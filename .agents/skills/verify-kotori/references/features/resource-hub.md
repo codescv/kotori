@@ -10,13 +10,13 @@ watches:
 ## User-Facing Cues
 - `DownloadsPage` organizes four sub-tabs (`tasks`, `anime`, `subtitles`, `manga`) inside a swipeable `TabPager` (`downloads-tabpanel` with `data-active-tab`).
 - **Tasks (`DownloadList`)**: lists active/completed download tasks with status badge, percentage, pause/resume/cancel/remove controls; active count drives nav badge.
-- **Anime (`NyaaSearch`)**: two-stage discovery (AniList series cards → series detail pane with Nyaa torrents + paired Jimaku subtitles) plus direct torrent search, category/sort/filter chips.
+- **Anime (`NyaaSearch`)**: primary M3 `SegmentedButton` browse-mode switcher (`nyaa-mode-bar`: two-stage AniList discovery vs direct torrent search) paired with a mode-aware search input label, secondary Stage-1 series sort/count bar (`nyaa-series-sort-bar`), and Stage-2 series detail pane with Nyaa torrents + paired Jimaku subtitles.
 - **Subtitles (`JimakuSearch`)**: shows missing API key CTA linking to Settings when `jimakuApiKey` is empty; searches Jimaku entries → drills into episode `.ass`/`.srt` files.
 - **Manga (`MokuroCatalogBrowser`)**: browses `mokuro.moe` series cards with filter/sort chips, owns badge (`mokuro-series-owned`), drills into volume cards with single/batch download or open-in-reader.
 
 ## Selectors (`data-testid`)
 - Page & tasks: `data-testid="downloads-tabpanel"`, `data-testid="task-<id>"`, `data-testid="task-status"`, `data-testid="task-percent"`.
-- Nyaa: `data-testid="anime-series-card"`, `data-testid="back-to-series-list"`, `data-testid="series-detail-banner"`, `data-testid="nyaa-detail-pane"`, `data-testid="nyaa-filters-toggle"`, `data-testid="nyaa-category-row"`, `data-testid="nyaa-sort-row"`, `data-testid="nyaa-result"`, `data-testid="series-jimaku-panel"`, `data-testid="series-jimaku-file"`.
+- Nyaa: `data-testid="nyaa-mode-bar"`, `data-testid="nyaa-series-sort-bar"`, `data-testid="anime-series-card"`, `data-testid="back-to-series-list"`, `data-testid="series-detail-banner"`, `data-testid="nyaa-detail-pane"`, `data-testid="nyaa-filters-toggle"`, `data-testid="nyaa-category-row"`, `data-testid="nyaa-sort-row"`, `data-testid="nyaa-result"`, `data-testid="series-jimaku-panel"`, `data-testid="series-jimaku-file"`.
 - Mokuro: `data-testid="mokuro-series-owned"`, `data-testid="mokuro-download-all"`, `data-testid="mokuro-open-library"`.
 
 ## Shortcuts & Gestures
@@ -25,6 +25,7 @@ watches:
 
 ## Observable Invariants
 - Clicking each sub-tab updates `downloads-tabpanel[data-active-tab]` (`tasks`, `anime`, `subtitles`, `manga`) and mounts only the active sub-tab at rest.
+- In `NyaaSearch`, switching modes in `nyaa-mode-bar` (`role="radiogroup"`) dynamically updates the search input label between anime discovery and direct torrent search prompts and toggles `nyaa-series-sort-bar`.
 - On compact viewports, Nyaa collapses category/sort chips behind `nyaa-filters-toggle` (`aria-expanded`); expanding reveals `nyaa-category-row` and `nyaa-sort-row`.
 - In `MokuroCatalogBrowser`, already-owned series display `mokuro-series-owned` on the series card; matching owned volumes show `mokuro-open-library`, and multi-volume unowned series show `mokuro-download-all`.
 - Zero horizontal overflow across desktop, mobile (`390×844`), and sidecar (`480×800`) viewports on all four sub-tabs.

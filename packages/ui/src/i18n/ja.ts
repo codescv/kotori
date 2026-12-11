@@ -247,6 +247,7 @@ export const ja: Messages = {
   'downloads.peers': 'ピア {peers}',
   'downloads.eta': '残り {eta}',
   'downloads.nyaa.placeholder': 'Nyaa を検索（例：Frieren 1080p）',
+  'downloads.nyaa.seriesPlaceholder': 'アニメ作品を検索（例：フリーレン）',
   'downloads.nyaa.trustedOnly': '信頼済みのみ',
   'downloads.nyaa.download': 'ダウンロード',
   'downloads.nyaa.openMagnet': 'マグネットリンクを外部アプリで開く',
@@ -613,6 +614,7 @@ export const ja: Messages = {
   'manga.toc.currentPage': '現在',
   'manga.toc.noDialogue': '（セリフなし・イラスト）',
 
+  'downloads.sortBy': '並び替え',
   'downloads.sortDefault': 'デフォルト',
   'downloads.sortScore': '評価順',
   'downloads.sortUpdated': '更新順',
@@ -641,6 +643,7 @@ export const ja: Messages = {
   'downloads.nyaa.sortDownloads': 'DL数順',
   'downloads.nyaa.filterInSeries': 'この作品のトレントを絞り込み（例：Judas / VCB / 1080p / 01）',
   'downloads.nyaa.remake': 'リメイク',
+  'downloads.nyaa.modeAria': '検索モード',
   'downloads.nyaa.modeSeries': '作品から探す',
   'downloads.nyaa.modeDirect': 'トレント直接検索',
   'downloads.nyaa.seriesSortPopularity': '人気順',
