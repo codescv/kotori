@@ -273,6 +273,94 @@ function findScroller(el: HTMLElement): HTMLElement | null {
   return null;
 }
 
+/**
+ * Computes a `scrollTop` that centers `targetTop..targetBottom` inside the visible
+ * region `[stickyInset, viewportHeight)` of a scroll container, then snaps to the
+ * nearest whole-row boundary so no partially clipped row (or stray speaker-tag sliver)
+ * protrudes beneath the top clip edge while keeping the target row fully visible.
+ */
+export function computeAlignedScrollTop(params: {
+  readonly rowTops: readonly number[];
+  readonly targetTop: number;
+  readonly targetHeight: number;
+  readonly viewportHeight: number;
+  readonly maxScrollTop: number;
+  readonly stickyInset?: number;
+  readonly hasTopSpacer?: boolean;
+}): number {
+  const stickyInset = Math.max(0, params.stickyInset ?? 0);
+  const maxScrollTop = Math.max(0, params.maxScrollTop);
+  const usableHeight = Math.max(1, params.viewportHeight - stickyInset);
+  const targetBottom = params.targetTop + params.targetHeight;
+  const ideal = Math.max(
+    0,
+    Math.min(maxScrollTop, params.targetTop + params.targetHeight / 2 - (stickyInset + usableHeight / 2)),
+  );
+  if (params.rowTops.length === 0) return Math.round(ideal);
+
+  let best: number | undefined;
+  let bestDist = Infinity;
+  const consider = (raw: number): void => {
+    if (raw < 0 || raw > maxScrollTop) return;
+    if (raw + stickyInset > params.targetTop + 0.5) return;
+    if (targetBottom > raw + params.viewportHeight + 0.5) return;
+    const dist = Math.abs(raw - ideal);
+    if (dist < bestDist) {
+      bestDist = dist;
+      best = raw;
+    }
+  };
+
+  if (!params.hasTopSpacer) consider(0);
+  const startIdx = params.hasTopSpacer ? 0 : 1;
+  for (let i = startIdx; i < params.rowTops.length; i++) {
+    const rowTop = params.rowTops[i];
+    if (rowTop !== undefined) consider(Math.ceil(rowTop - stickyInset));
+  }
+  return best ?? Math.round(ideal);
+}
+
+/** Scrolls `el` near the vertical center of its list/sheet scroller aligned to a whole-row top edge. */
+function scrollRowIntoView(list: HTMLUListElement, el: HTMLElement, behavior: ScrollBehavior): void {
+  const scroller = findScroller(list);
+  const elRect = el.getBoundingClientRect();
+  if (!scroller || scroller.clientHeight <= 0 || elRect.height <= 0 || typeof scroller.scrollTo !== 'function') {
+    if (typeof el.scrollIntoView === 'function') {
+      el.scrollIntoView(behavior === 'smooth' ? { block: 'center', behavior: 'smooth' } : { block: 'center' });
+    }
+    return;
+  }
+  const scrollerRect = scroller.getBoundingClientRect();
+  const innerTop = scrollerRect.top + scroller.clientTop;
+  let stickyInset = 0;
+  if (scroller !== list) {
+    const section = list.closest('.k-transcript');
+    const stickyBottom = section
+      ? Math.max(
+          section.querySelector('.k-transcript__toolbar')?.getBoundingClientRect().bottom ?? innerTop,
+          section.querySelector('.k-transcript__selection')?.getBoundingClientRect().bottom ?? innerTop,
+        )
+      : innerTop;
+    stickyInset = Math.max(0, stickyBottom - innerTop);
+  }
+  const toContentY = (viewportY: number): number => viewportY - innerTop + scroller.scrollTop;
+  const rowEls = list.querySelectorAll<HTMLElement>('[data-testid="transcript-row"]');
+  const rowTops: number[] = [];
+  for (let i = 0; i < rowEls.length; i++) {
+    rowTops.push(toContentY(rowEls[i]!.getBoundingClientRect().top));
+  }
+  const top = computeAlignedScrollTop({
+    rowTops,
+    targetTop: toContentY(elRect.top),
+    targetHeight: elRect.height,
+    viewportHeight: scroller.clientHeight,
+    maxScrollTop: Math.max(0, scroller.scrollHeight - scroller.clientHeight),
+    stickyInset,
+    hasTopSpacer: list.querySelector('[data-testid="transcript-spacer-top"]') !== null,
+  });
+  scroller.scrollTo({ top, behavior });
+}
+
 /** `offsets[i]` = top of row `i` in list coordinates; `offsets[n]` = total height. */
 export function rowOffsets(rows: readonly TranscriptRow[], heights: ReadonlyMap<number, number>): number[] {
   let sum = 0;
@@ -532,19 +620,21 @@ const TranscriptBody = memo(function TranscriptBody({
     // A transcript peeked next to AI 解析 during a SideSheet drag must not scroll the sheet.
     if (inactiveSlide) return;
     if (!follow || targetRep === undefined || Date.now() < userScrollUntil.current) return;
-    const el = listRef.current?.querySelector<HTMLElement>(`[data-rep="${targetRep}"]`);
-    if (!el || typeof el.scrollIntoView !== 'function') return;
+    const list = listRef.current;
+    const el = list?.querySelector<HTMLElement>(`[data-rep="${targetRep}"]`);
+    if (!list || !el) return;
     const isInitial = initialScrollPendingRef.current;
     initialScrollPendingRef.current = false;
     // A far jump in a windowed list lands instantly (no smooth flight over unmounted spacer).
     const jumped = jumpedRef.current;
     jumpedRef.current = false;
-    el.scrollIntoView(jumped && !isInitial ? { block: 'center' } : { block: 'center', behavior: 'smooth' });
+    scrollRowIntoView(list, el, jumped && !isInitial ? 'auto' : 'smooth');
     if (!isInitial || typeof requestAnimationFrame !== 'function') return;
     const raf = requestAnimationFrame(() => {
-      const target = listRef.current?.querySelector<HTMLElement>(`[data-rep="${targetRep}"]`);
-      if (target && typeof target.scrollIntoView === 'function') {
-        target.scrollIntoView({ block: 'center' });
+      const currentList = listRef.current;
+      const target = currentList?.querySelector<HTMLElement>(`[data-rep="${targetRep}"]`);
+      if (currentList && target) {
+        scrollRowIntoView(currentList, target, 'auto');
       }
     });
     return () => cancelAnimationFrame(raf);

@@ -5,7 +5,7 @@ import type { SubtitleCue, TranscriptRow } from '@kotori/core';
 import type { RubyTextProps } from '../../../components/breakdown/RubyText';
 import { createTranslator } from '../../../i18n';
 import type { CueHighlight } from './useSubtitleBreakdown';
-import { activeRowIndex, rowOffsets, scrollTargetRowIndex, TranscriptPanel, visibleRowRange } from './TranscriptPanel';
+import { activeRowIndex, computeAlignedScrollTop, rowOffsets, scrollTargetRowIndex, TranscriptPanel, visibleRowRange } from './TranscriptPanel';
 
 // Counts renders of each transcript row's text (a non-memo wrapper re-renders exactly when its `<Row>` does).
 const textRenders = vi.hoisted(() => new Map<string, number>());
@@ -314,6 +314,91 @@ describe('TranscriptPanel · performance (long transcripts)', () => {
     expect(visibleRowRange(offs, 0, 120)).toEqual([0, 2]);
     expect(visibleRowRange(offs, 160, 54)).toEqual([2, 4]);
     expect(visibleRowRange(offs, 10_000, 100)).toEqual([9, 10]);
+  });
+
+  it('computeAlignedScrollTop snaps auto-follow scrollTop to whole-row boundaries without clipping the target row', () => {
+    // Reproduces 480x800 compact transcript geometry where centering row 8 yields ideal ~200
+    // (leaving a 12.3px sliver of row 4 and 4px of its [actor] chip peeking at the top).
+    const rowTops = [4, 43.25, 82.5, 121.75, 161, 200.25, 239.5, 278.75, 318, 373.3, 412.55, 451.8];
+    const snapped = computeAlignedScrollTop({
+      rowTops,
+      targetTop: 318,
+      targetHeight: 55.3,
+      viewportHeight: 316,
+      maxScrollTop: 500,
+    });
+    // Snaps to Math.ceil(rowTops[5]) = 201 so row 4 (bottom 200.25) is 100% clipped above the top edge.
+    expect(snapped).toBe(201);
+
+    // Near top of list: preserves scrollTop = 0 (keeping list top padding for row 0).
+    expect(
+      computeAlignedScrollTop({
+        rowTops,
+        targetTop: 43.25,
+        targetHeight: 39.25,
+        viewportHeight: 316,
+        maxScrollTop: 500,
+      }),
+    ).toBe(0);
+
+    // Desktop SideSheet with a 58px sticky toolbar subtracts stickyInset before rounding up.
+    expect(
+      computeAlignedScrollTop({
+        rowTops: [62, 106.9, 151.8, 196.7, 257.6, 302.5, 347.4, 392.3, 437.2],
+        targetTop: 437.2,
+        targetHeight: 60.9,
+        viewportHeight: 680,
+        maxScrollTop: 600,
+        stickyInset: 58,
+      }),
+    ).toBe(Math.ceil(151.8 - 58));
+
+    // Virtualized window with top spacer allows snapping to mounted row 0.
+    expect(
+      computeAlignedScrollTop({
+        rowTops: [10_000.4, 10_040, 10_080, 10_120, 10_160],
+        targetTop: 10_120,
+        targetHeight: 40,
+        viewportHeight: 280,
+        maxScrollTop: 20_000,
+        hasTopSpacer: true,
+      }),
+    ).toBe(10_001);
+
+    // Near bottom where no aligned boundary fits the target row: falls back to clamped ideal.
+    expect(
+      computeAlignedScrollTop({
+        rowTops: [4, 44, 84, 124, 164, 204, 244, 284, 324, 364],
+        targetTop: 364,
+        targetHeight: 40,
+        viewportHeight: 220,
+        maxScrollTop: 184,
+      }),
+    ).toBe(184);
+  });
+
+  it('uses row-aligned scroller.scrollTo when layout metrics are present in a real browser', () => {
+    const scrollToCalls: ScrollToOptions[] = [];
+    const view = renderPanel(SAMPLE_ROWS, SAMPLE_ROWS[3]!.cue.startMs + 10, new Set([3]));
+    const list = view.container.querySelector<HTMLUListElement>('.k-transcript__list')!;
+    const rowEls = Array.from(view.container.querySelectorAll<HTMLElement>('[data-testid="transcript-row"]'));
+    Object.defineProperty(list, 'clientHeight', { configurable: true, value: 90 });
+    Object.defineProperty(list, 'scrollHeight', { configurable: true, value: 200 });
+    Object.defineProperty(list, 'clientTop', { configurable: true, value: 1 });
+    list.scrollTop = 0;
+    list.style.overflowY = 'auto';
+    list.getBoundingClientRect = () => new DOMRect(0, 100, 300, 91);
+    list.scrollTo = ((opts?: ScrollToOptions | number) => {
+      if (typeof opts === 'object' && opts) scrollToCalls.push(opts);
+    }) as typeof list.scrollTo;
+    const tops = [4, 44, 84, 124];
+    rowEls.forEach((el, idx) => {
+      el.getBoundingClientRect = () => new DOMRect(0, 101 + tops[idx]!, 300, 40);
+    });
+
+    // Trigger follow scroll on cue change to row 2 (top=84, height=40; ideal = 84+20-45 = 59 -> snaps to 44).
+    view.tick(SAMPLE_ROWS[2]!.cue.startMs + 10, new Set([2]));
+    expect(scrollToCalls).toContainEqual({ top: 44, behavior: 'smooth' });
   });
 });
 

@@ -432,6 +432,8 @@ describe('Player · TranscriptPanel · SubtitleOverlay', () => {
   it('keeps player-time non-wrapping and non-shrinking in compact mobile controls', async () => {
     expect(playerCss).toMatch(/\.k-player__time\s*\{[^}]*white-space:\s*nowrap;[^}]*flex-shrink:\s*0;/s);
     expect(playerCss).toMatch(/\.k-player--compact\s+\.k-player__controls\s*\{[^}]*padding:\s*4px\s+6px\s+0;/s);
+    expect(playerCss).toMatch(/\.k-player--compact\s+\.k-player__notice\s*\{[^}]*padding:\s*0\s+calc\(8px\s*\+\s*var\(--k-safe-right\)\)\s+0\s+calc\(8px\s*\+\s*var\(--k-safe-left\)\);/s);
+    expect(playerCss).toMatch(/\.k-player--compact\s+\.k-transcript__list\s*\{[^}]*border-top:\s*1px\s+solid\s+var\(--md-sys-color-outline-variant\);/s);
     expect(playerCss).toMatch(/\.k-player--compact\s+\.k-player__buttons\s*\{[^}]*gap:\s*1px;[^}]*flex-wrap:\s*nowrap;/s);
     expect(playerCss).toMatch(/\.k-player--compact\s+\.k-player__buttons\s+\.k-icon-btn\s*\{[^}]*width:\s*30px;[^}]*height:\s*30px;/s);
     expect(playerCss).toMatch(/\.k-player--compact\s+\.k-player__time\s*\{[^}]*white-space:\s*nowrap;[^}]*flex-shrink:\s*0;/s);

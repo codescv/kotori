@@ -95,7 +95,66 @@ test.describe('@anime-player Anime Player', () => {
       await page.keyboard.press('Space');
       await expect(page.getByTestId('overlay-cue').first()).toBeVisible();
       await page.keyboard.press('Space');
+
+      // Wait for row-aligned transcript auto-follow to settle and verify notice inset + clean top clip boundary.
+      await expect
+        .poll(async () => {
+          return page.evaluate(() => {
+            const notice = document.querySelector<HTMLElement>('.k-player__notice');
+            const searchBox = document.querySelector<HTMLElement>('.k-transcript__search .k-field__box');
+            const list = document.querySelector<HTMLElement>('.k-transcript__list');
+            if (!notice || !searchBox || !list) return { ready: false };
+            const noticeStyle = getComputedStyle(notice);
+            const padLeft = parseFloat(noticeStyle.paddingLeft);
+            const padRight = parseFloat(noticeStyle.paddingRight);
+            const noticeTextLeft = notice.getBoundingClientRect().left + padLeft;
+            const searchLeft = searchBox.getBoundingClientRect().left;
+            const innerTop = list.getBoundingClientRect().top + list.clientTop;
+            const clippedRows = Array.from(list.querySelectorAll<HTMLElement>('[data-testid="transcript-row"]'))
+              .map((el) => {
+                const r = el.getBoundingClientRect();
+                const actor = el.querySelector<HTMLElement>('.k-transcript__actor')?.getBoundingClientRect();
+                return {
+                  relTop: r.top - innerTop,
+                  relBottom: r.bottom - innerTop,
+                  actorRelTop: actor ? actor.top - innerTop : null,
+                  actorRelBottom: actor ? actor.bottom - innerTop : null,
+                };
+              })
+              .filter((r) => r.relTop < -2 && r.relBottom > 1);
+            return {
+              ready: list.scrollTop > 0 && clippedRows.length === 0,
+              padLeft,
+              padRight,
+              alignDelta: Math.abs(noticeTextLeft - searchLeft),
+              clippedCount: clippedRows.length,
+            };
+          });
+        })
+        .toMatchObject({ ready: true, clippedCount: 0 });
+
+      const noticeGeometry = await page.evaluate(() => {
+        const notice = document.querySelector<HTMLElement>('.k-player__notice')!;
+        const searchBox = document.querySelector<HTMLElement>('.k-transcript__search .k-field__box')!;
+        const cs = getComputedStyle(notice);
+        return {
+          padLeft: parseFloat(cs.paddingLeft),
+          padRight: parseFloat(cs.paddingRight),
+          alignDelta: Math.abs(notice.getBoundingClientRect().left + parseFloat(cs.paddingLeft) - searchBox.getBoundingClientRect().left),
+        };
+      });
+      expect(noticeGeometry.padLeft).toBeGreaterThanOrEqual(8);
+      expect(noticeGeometry.padRight).toBeGreaterThanOrEqual(8);
+      expect(noticeGeometry.alignDelta).toBeLessThanOrEqual(1);
+
       await captureScoutScreenshot(page, '02-anime-player-sidecar');
+
+      // Verify the same compact layout & clean transcript clip in dark color scheme.
+      await page.emulateMedia({ colorScheme: 'dark' });
+      const darkBorder = await page.evaluate(() => getComputedStyle(document.querySelector('.k-transcript__list')!).borderTopWidth);
+      expect(parseFloat(darkBorder)).toBeGreaterThanOrEqual(1);
+      await assertNoHorizontalOverflow(page, 'anime-player sidecar dark');
+      await page.emulateMedia({ colorScheme: 'light' });
 
       // Blind toggle button works in compact portrait/sidecar
       await page.getByTestId('blind-toggle').click();

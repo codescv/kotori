@@ -29,6 +29,7 @@ watches:
 - Speed menu (`speed-button`) and subtitle track menu portal to `document.body` (or `fullscreenElement`) and clamp within viewport margins (`8px` inset, max 60% height).
 - Clicking any character in `overlay-cue` pauses playback and opens AI breakdown focused on that char index; clicking a transcript timestamp seeks without opening breakdown.
 - ASS karaoke per-character cues merge when `mergeKaraokeCues` is true; comments/drawings never render; long transcripts (`> 80` rows) virtualize cleanly.
+- Compact player decode notice (`.k-player__notice`) shares the `8px + safe-area` horizontal inset of `.k-player__compact-transcript`, and transcript auto-follow aligns scrolled rows to whole-row boundaries below the toolbar divider so no clipped speaker-tag sliver protrudes.
 
 ## Gotchas
 - On compact portrait / sidecar (`480×800`), `Player` mounts `.k-player__compact-transcript` below controls and omits the desktop `SideSheet` (`player-panel-pane` is only in expanded/immersive layouts).
