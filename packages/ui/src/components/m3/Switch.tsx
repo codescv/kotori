@@ -9,9 +9,18 @@ export interface SwitchProps {
   readonly supportingText?: string;
   readonly disabled?: boolean;
   readonly className?: string | undefined;
+  readonly 'data-testid'?: string | undefined;
 }
 
-export function Switch({ checked, onChange, label, supportingText, disabled, className }: SwitchProps) {
+export function Switch({
+  checked,
+  onChange,
+  label,
+  supportingText,
+  disabled,
+  className,
+  'data-testid': testId,
+}: SwitchProps) {
   const id = useId();
   return (
     <label className={cx('k-switch-row', disabled && 'is-disabled', className)} htmlFor={id}>
@@ -28,6 +37,7 @@ export function Switch({ checked, onChange, label, supportingText, disabled, cla
         aria-checked={checked}
         aria-label={label}
         disabled={disabled}
+        data-testid={testId}
         className={cx('k-switch', checked && 'is-checked')}
         onClick={() => onChange(!checked)}
       >

@@ -10,6 +10,7 @@ import { useRef, useState, type ChangeEvent } from 'react';
 import { Button } from '../../components/m3/Button';
 import { Dialog } from '../../components/m3/Dialog';
 import { IconButton } from '../../components/m3/IconButton';
+import { Switch } from '../../components/m3/Switch';
 import { TextField } from '../../components/m3/TextField';
 import { useHost } from '../../host/HostContext';
 import { useT } from '../../i18n';
@@ -27,6 +28,7 @@ import {
   writeAgentFeedbackEmail,
   type AgentFeedbackAttachment,
 } from './agentFeedback';
+import { exportRecentWebLogs } from './webDiagLog';
 
 export function AgentFeedbackSection() {
   const t = useT();
@@ -40,6 +42,7 @@ export function AgentFeedbackSection() {
   const [summaryError, setSummaryError] = useState<string | undefined>(undefined);
   const [sending, setSending] = useState(false);
   const [attachment, setAttachment] = useState<AgentFeedbackAttachment | undefined>(undefined);
+  const [includeLogs, setIncludeLogs] = useState(true);
   const [readingImage, setReadingImage] = useState(false);
   // Decided once per open: with a valid saved email the dialog opens on 标题, so
   // the user starts writing feedback instead of landing in the configured email box.
@@ -129,7 +132,7 @@ export function AgentFeedbackSection() {
     setEmailError(undefined);
     setSummaryError(undefined);
 
-    const feedback = buildAgentFeedbackEmail(
+    const baseFeedback = buildAgentFeedbackEmail(
       {
         email: persisted,
         summary,
@@ -140,14 +143,25 @@ export function AgentFeedbackSection() {
       },
       attachment,
     );
+    const webLogText = includeLogs ? exportRecentWebLogs() : undefined;
+    const feedback = {
+      ...baseFeedback,
+      includeLogs,
+      ...(webLogText ? { webLogText } : {}),
+    };
 
     setSending(true);
     try {
-      await launchAgentFeedbackMailto(host, feedback.mailtoUrl, feedback);
-      showSnackbar(t('settings.feedback.launched'), { tone: 'info' });
+      const result = await launchAgentFeedbackMailto(host, feedback.mailtoUrl, feedback);
+      if (result?.mode === 'share' && result?.copiedRecipient) {
+        showSnackbar(t('settings.feedback.iosShareCopied'), { tone: 'info' });
+      } else {
+        showSnackbar(t('settings.feedback.launched'), { tone: 'info' });
+      }
       setSummary('');
       setDetails('');
       setAttachment(undefined);
+      setIncludeLogs(true);
       setOpen(false);
     } catch (e) {
       showSnackbar(e instanceof Error ? e.message : String(e), { tone: 'error' });
@@ -289,6 +303,13 @@ export function AgentFeedbackSection() {
           </div>
           <span className="k-body-small k-muted">{t('settings.feedback.imageHelp')}</span>
         </div>
+        <Switch
+          checked={includeLogs}
+          onChange={setIncludeLogs}
+          label={t('settings.feedback.includeLogsLabel')}
+          supportingText={t('settings.feedback.includeLogsHelp')}
+          data-testid="agent-feedback-include-logs"
+        />
       </Dialog>
     </div>
   );

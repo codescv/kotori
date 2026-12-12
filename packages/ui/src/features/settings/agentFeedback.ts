@@ -4,10 +4,11 @@
  */
 import type { PlatformHost } from '@kotori/core';
 import { getCurrentTranslator } from '../../i18n';
+import { recordWebDiag } from './webDiagLog';
 
 export const AGENT_FEEDBACK_EMAIL_STORAGE_KEY = 'kotori_agent_feedback_email';
 export const AGENT_FEEDBACK_EMAIL_PLACEHOLDER = 'agent@example.com';
-export const KOTORI_UI_VERSION = '0.1.52';
+export const KOTORI_UI_VERSION = '0.1.53';
 
 const EMAIL_PATTERN = /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/;
 
@@ -39,23 +40,35 @@ export interface AgentFeedbackAttachment {
   readonly size?: number | undefined;
 }
 
-/** Fully composed feedback email (recipient, subject, plain-text body, optional image). */
+/** Fully composed feedback email (recipient, subject, plain-text body, optional image & logs). */
 export interface AgentFeedbackEmail {
   readonly email: string;
   readonly subject: string;
   readonly body: string;
   readonly mailtoUrl: string;
   readonly attachment?: AgentFeedbackAttachment | undefined;
+  readonly includeLogs?: boolean | undefined;
+  readonly webLogText?: string | undefined;
 }
 
-/** Native `KotoriTorrent.sendFeedbackEmail` (Android `ACTION_SEND` with a FileProvider image). */
+/** Native `KotoriTorrent.sendFeedbackEmail` payload (additive fields preserve compatibility). */
 export interface NativeFeedbackEmailOptions {
   readonly email: string;
   readonly subject: string;
   readonly body: string;
-  readonly fileName: string;
-  readonly mimeType: string;
-  readonly base64: string;
+  readonly fileName?: string | undefined;
+  readonly mimeType?: string | undefined;
+  readonly base64?: string | undefined;
+  readonly includeLogs?: boolean | undefined;
+  readonly webLogText?: string | undefined;
+}
+
+export type NativeFeedbackEmailMode = 'email' | 'chooser' | 'share' | 'mailto' | 'cancelled';
+
+export interface NativeFeedbackEmailResult {
+  readonly ok?: boolean | undefined;
+  readonly mode?: NativeFeedbackEmailMode | undefined;
+  readonly copiedRecipient?: boolean | undefined;
 }
 
 interface NativeFeedbackPlugin {
@@ -244,32 +257,42 @@ function isUnimplementedError(error: unknown): boolean {
 }
 
 /**
- * Launch the feedback email. With an image attached on Android
- * (`window.Capacitor.Plugins.KotoriTorrent.sendFeedbackEmail`) the native plugin
- * writes the image under `cacheDir/feedback/` and fires `ACTION_SEND` with a
- * FileProvider `EXTRA_STREAM`. Otherwise (no image / no native plugin) opens the
- * `mailto:` link via `host.files.openExternal` (or a browser anchor fallback).
+ * Launch the feedback email. On native Capacitor platforms (`window.Capacitor.Plugins.KotoriTorrent.sendFeedbackEmail`),
+ * invokes the native plugin whenever an image OR diagnostic logs are included (`hasImage || includeLogs`),
+ * passing additive `includeLogs` and `webLogText` fields and returning any additive native result (such as
+ * iOS Gmail Share Sheet `{ ok: true, mode: 'share', copiedRecipient: true }`). Otherwise opens `mailto:`.
  */
 export async function launchAgentFeedbackMailto(
   host: PlatformHost,
   mailtoUrl: string,
   feedback?: AgentFeedbackEmail,
-): Promise<void> {
+): Promise<NativeFeedbackEmailResult | undefined> {
   const attachment = feedback?.attachment;
-  if (feedback && attachment) {
+  const includeLogs = Boolean(feedback?.includeLogs);
+  if (feedback && (attachment || includeLogs)) {
     const plugin = nativeFeedbackPlugin();
     if (plugin?.sendFeedbackEmail) {
       try {
-        await plugin.sendFeedbackEmail({
+        const raw = await plugin.sendFeedbackEmail({
           email: feedback.email,
           subject: feedback.subject,
           body: feedback.body,
-          fileName: attachment.name,
-          mimeType: attachment.type,
-          base64: attachment.base64,
+          ...(attachment
+            ? {
+                fileName: attachment.name,
+                mimeType: attachment.type,
+                base64: attachment.base64,
+              }
+            : {}),
+          ...(feedback.includeLogs !== undefined ? { includeLogs: feedback.includeLogs } : {}),
+          ...(feedback.webLogText ? { webLogText: feedback.webLogText } : {}),
         });
-        return;
+        return raw && typeof raw === 'object' ? (raw as NativeFeedbackEmailResult) : undefined;
       } catch (error) {
+        recordWebDiag(
+          'FEEDBACK',
+          `sendFeedbackEmail failed: ${error instanceof Error ? error.message : String(error)}`,
+        );
         if (!isUnimplementedError(error)) throw error;
         // Older native shell without sendFeedbackEmail: fall back to plain mailto below.
       }
@@ -277,7 +300,7 @@ export async function launchAgentFeedbackMailto(
   }
   if (host.files.openExternal) {
     await host.files.openExternal(mailtoUrl);
-    return;
+    return undefined;
   }
   if (typeof document !== 'undefined') {
     const anchor = document.createElement('a');
@@ -285,4 +308,5 @@ export async function launchAgentFeedbackMailto(
     anchor.rel = 'noopener noreferrer';
     anchor.click();
   }
+  return undefined;
 }

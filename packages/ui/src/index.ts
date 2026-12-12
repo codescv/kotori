@@ -22,10 +22,18 @@ import { createRoot, type Root } from 'react-dom/client';
 import { createElement } from 'react';
 import type { PlatformHost } from '@kotori/core';
 import { App } from './app/App';
+import { installWebDiagLog } from './features/settings/webDiagLog';
 import './theme/styles.css';
 
 export { App } from './app/App';
 export { HostProvider, useHost } from './host/HostContext';
+export {
+  installWebDiagLog,
+  recordWebDiag,
+  exportRecentWebLogs,
+  redactWebLog,
+  getWebDiagStats,
+} from './features/settings/webDiagLog';
 
 export interface MountedApp {
   readonly root: Root;
@@ -33,6 +41,7 @@ export interface MountedApp {
 }
 
 export function mountKotoriApp(container: HTMLElement, host: PlatformHost): MountedApp {
+  installWebDiagLog();
   const root = createRoot(container);
   root.render(createElement(App, { host }));
   return {

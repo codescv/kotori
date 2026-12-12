@@ -1,9 +1,12 @@
 /** WebView entry: mounts the shared UI with the Capacitor host. Owner: coder-2. */
 import { App as CapacitorApp } from '@capacitor/app';
 import { mountKotoriApp } from '@kotori/ui';
+import { installWebDiagLog } from '@kotori/ui/web-diag-log';
 import { createCapacitorPlatformHost } from '../src/index';
 import { nativeSpeechPlugin } from '../src/default-deps';
 import { installNativeSpeechSynthesis } from '../src/native-tts';
+
+installWebDiagLog();
 
 // Android System WebView (and the iOS WKWebView shell) lack a reliable Web Speech synthesizer: route the UI's
 // `speechSynthesis` calls to the native TextToSpeech / online-audio plugin.

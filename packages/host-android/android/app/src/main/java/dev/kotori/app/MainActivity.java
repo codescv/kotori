@@ -31,6 +31,8 @@ public class MainActivity extends BridgeActivity {
 
     @Override
     public void onCreate(Bundle savedInstanceState) {
+        CrashLogRecorder.install(getApplicationContext(), KotoriDiagLog.shared());
+        KotoriDiagLog.shared().record("APP", "MainActivity onCreate");
         registerPlugin(KotoriTorrentPlugin.class);
         super.onCreate(savedInstanceState);
 

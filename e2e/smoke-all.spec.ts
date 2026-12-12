@@ -218,6 +218,21 @@ test.describe('@navigation-and-settings Navigation & Settings', () => {
       await page.getByTestId('dict-manage-close-btn').click();
       await expect(page.getByTestId('dict-manage-dialog')).toHaveCount(0);
 
+      // Agent feedback dialog & default-ON recent diagnostic logs toggle
+      await page.getByTestId('open-agent-feedback-btn').click();
+      const feedbackDialog = page.getByTestId('agent-feedback-dialog');
+      await expect(feedbackDialog).toBeVisible();
+      const logsSwitch = feedbackDialog.getByTestId('agent-feedback-include-logs');
+      await expect(logsSwitch).toBeVisible();
+      await expect(logsSwitch).toHaveAttribute('aria-checked', 'true');
+      await logsSwitch.click();
+      await expect(logsSwitch).toHaveAttribute('aria-checked', 'false');
+      await logsSwitch.click();
+      await expect(logsSwitch).toHaveAttribute('aria-checked', 'true');
+      await assertNoHorizontalOverflow(page, 'navigation-and-settings feedback dialog');
+      await page.keyboard.press('Escape');
+      await expect(page.getByTestId('agent-feedback-dialog')).toHaveCount(0);
+
       // Persona trigger & dialog
       await page.getByTestId('brand-persona-trigger').click();
       await expect(page.getByTestId('persona-avatar-presets')).toBeVisible();

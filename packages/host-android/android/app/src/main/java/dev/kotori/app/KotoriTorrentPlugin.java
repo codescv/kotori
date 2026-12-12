@@ -5,6 +5,7 @@ import android.content.ClipData;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.media.AudioAttributes;
@@ -13,12 +14,14 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.provider.Settings;
 import android.util.Base64;
 import android.speech.tts.TextToSpeech;
 import android.speech.tts.UtteranceProgressListener;
 import android.speech.tts.Voice;
 import androidx.core.content.FileProvider;
+import androidx.core.content.pm.PackageInfoCompat;
 import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
@@ -54,12 +57,14 @@ import java.util.Arrays;
 import java.util.BitSet;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.TimeZone;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -181,6 +186,12 @@ public class KotoriTorrentPlugin extends Plugin {
         if (state == PackageManager.COMPONENT_ENABLED_STATE_ENABLED) return true;
         if (state == PackageManager.COMPONENT_ENABLED_STATE_DEFAULT) return isDefault;
         return false;
+    }
+
+    @Override
+    public void load() {
+        super.load();
+        KotoriDiagLog.shared().record("APP", "KotoriTorrentPlugin loaded");
     }
 
     @PluginMethod
@@ -333,15 +344,23 @@ public class KotoriTorrentPlugin extends Plugin {
 
     /** Max decoded size of a feedback image attachment (mirrors the UI's 10 MB limit). */
     private static final int FEEDBACK_IMAGE_MAX_BYTES = 10 * 1024 * 1024;
+    private static final long FEEDBACK_CACHE_TTL_MS = 24L * 60L * 60_000L;
+
+    private static final class StagedAttachment {
+        final Uri uri;
+        final String mimeType;
+
+        StagedAttachment(Uri uri, String mimeType) {
+            this.uri = uri;
+            this.mimeType = mimeType;
+        }
+    }
 
     /**
-     * Send an Agent feedback email with an image attachment.
-     *
-     * Decodes `base64` into `cacheDir/feedback/<safeName>`, exposes it through the
-     * app FileProvider and fires `ACTION_SEND` (`EXTRA_EMAIL` / `EXTRA_SUBJECT` /
-     * `EXTRA_TEXT` / `EXTRA_STREAM`) directly in the resolved email app's compose
-     * activity (v0.1.34, see {@link #launchFeedbackEmailIntent}); falls back to an
-     * untyped `mailto:` selector and only then to a generic share chooser.
+     * Send an Agent feedback email supporting 0 attachments ({@code mailto:}), 1 attachment
+     * (image OR {@code text/plain} diagnostic log via {@code ACTION_SEND}), and 2+ attachments
+     * (image + diagnostic log via {@code ACTION_SEND_MULTIPLE}). Preserves sibling files in
+     * {@code cacheDir/feedback/} (purging only files older than 24 hours).
      */
     @PluginMethod
     public void sendFeedbackEmail(PluginCall call) {
@@ -351,47 +370,105 @@ public class KotoriTorrentPlugin extends Plugin {
         final String fileName = call.getString("fileName", "");
         final String mimeTypeArg = call.getString("mimeType", "");
         final String base64 = call.getString("base64", "");
-        if (base64 == null || base64.isEmpty()) {
-            call.reject("base64 image payload is required");
+        final boolean includeLogs = Boolean.TRUE.equals(call.getBoolean("includeLogs", false));
+        final String webLogText = call.getString("webLogText");
+
+        final boolean hasImage = base64 != null && !base64.trim().isEmpty();
+        KotoriDiagLog.shared().record(
+            "FEEDBACK",
+            "sendFeedbackEmail hasImage=" + hasImage + " includeLogs=" + includeLogs
+        );
+
+        if (!hasImage && !includeLogs) {
+            String to = email == null ? "" : email.trim();
+            Uri mailto = Uri.parse(
+                "mailto:" + to + "?subject=" + Uri.encode(subject == null ? "" : subject)
+                    + "&body=" + Uri.encode(body == null ? "" : body)
+            );
+            try {
+                Intent sendTo = new Intent(Intent.ACTION_SENDTO, mailto);
+                sendTo.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                getContext().startActivity(sendTo);
+                JSObject ret = new JSObject();
+                ret.put("ok", true);
+                ret.put("mode", "mailto");
+                call.resolve(ret);
+            } catch (ActivityNotFoundException e) {
+                call.reject("No installed app can send email", e);
+            } catch (Exception e) {
+                call.reject("Failed to launch email app: " + e.getMessage(), e);
+            }
             return;
         }
+
         executor.execute(() -> {
+            final long nowMs = System.currentTimeMillis();
+            final List<StagedAttachment> staged = new ArrayList<>(2);
             try {
-                byte[] bytes = Base64.decode(base64, Base64.DEFAULT);
-                if (bytes.length == 0) {
-                    call.reject("Image payload is empty");
-                    return;
-                }
-                if (bytes.length > FEEDBACK_IMAGE_MAX_BYTES) {
-                    call.reject("Image is too large");
-                    return;
-                }
                 File dir = new File(getContext().getCacheDir(), "feedback");
                 if (!dir.exists() && !dir.mkdirs()) {
                     call.reject("Failed to create feedback cache directory");
                     return;
                 }
-                File[] stale = dir.listFiles();
-                if (stale != null) {
-                    for (File old : stale) {
-                        //noinspection ResultOfMethodCallIgnored
-                        old.delete();
+                purgeStaleFeedbackFiles(dir, nowMs);
+
+                if (hasImage) {
+                    byte[] bytes = Base64.decode(base64, Base64.DEFAULT);
+                    if (bytes.length == 0) {
+                        call.reject("Image payload is empty");
+                        return;
                     }
+                    if (bytes.length > FEEDBACK_IMAGE_MAX_BYTES) {
+                        call.reject("Image is too large");
+                        return;
+                    }
+                    String imageMime = FeedbackEmailIntentBuilder.normalizeMime(mimeTypeArg);
+                    String safeName = sanitizeFeedbackFileName(fileName, imageMime);
+                    File imageFile = uniqueFeedbackFile(dir, safeName, nowMs);
+                    try (FileOutputStream out = new FileOutputStream(imageFile)) {
+                        out.write(bytes);
+                    }
+                    Uri imageUri = FileProvider.getUriForFile(
+                        getContext(),
+                        getContext().getPackageName() + ".fileprovider",
+                        imageFile
+                    );
+                    staged.add(new StagedAttachment(imageUri, imageMime));
                 }
-                String safeName = sanitizeFeedbackFileName(fileName, mimeTypeArg);
-                File imageFile = new File(dir, safeName);
-                try (FileOutputStream out = new FileOutputStream(imageFile)) {
-                    out.write(bytes);
+
+                if (includeLogs) {
+                    List<String> logcatLines = AndroidLogcatReader.shared().readRecent(
+                        android.os.Process.myPid(),
+                        ProcessLogcatReader.DEFAULT_WINDOW_MS,
+                        ProcessLogcatReader.DEFAULT_MAX_LINES,
+                        ProcessLogcatReader.DEFAULT_TIMEOUT_MS
+                    );
+                    KotoriDiagLog.ExportOptions opts = buildDiagExportOptions(
+                        getContext(),
+                        subject,
+                        body,
+                        webLogText,
+                        logcatLines
+                    );
+                    String report = KotoriDiagLog.shared().buildExport(opts, nowMs);
+                    String logName = KotoriDiagLog.buildAttachmentFileName(
+                        "kotori",
+                        nowMs,
+                        TimeZone.getDefault()
+                    );
+                    File logFile = uniqueFeedbackFile(dir, logName, nowMs);
+                    try (FileOutputStream out = new FileOutputStream(logFile)) {
+                        out.write(report.getBytes(StandardCharsets.UTF_8));
+                    }
+                    Uri logUri = FileProvider.getUriForFile(
+                        getContext(),
+                        getContext().getPackageName() + ".fileprovider",
+                        logFile
+                    );
+                    staged.add(new StagedAttachment(logUri, "text/plain"));
                 }
-                Uri contentUri = FileProvider.getUriForFile(
-                    getContext(),
-                    getContext().getPackageName() + ".fileprovider",
-                    imageFile
-                );
-                String mimeType = (mimeTypeArg != null && mimeTypeArg.startsWith("image/") && !mimeTypeArg.equals("image/*"))
-                    ? mimeTypeArg
-                    : "image/*";
-                mainHandler.post(() -> launchFeedbackEmailIntent(call, email, subject, body, mimeType, contentUri));
+
+                mainHandler.post(() -> launchFeedbackEmailIntent(call, email, subject, body, staged));
             } catch (IllegalArgumentException e) {
                 call.reject("Invalid image payload: " + e.getMessage(), e);
             } catch (Exception e) {
@@ -400,37 +477,106 @@ public class KotoriTorrentPlugin extends Plugin {
         });
     }
 
-    /**
-     * v0.1.34: opens the email app's compose screen directly instead of the share sheet. Tries,
-     * in order: (1) typed {@code ACTION_SEND} pinned to the email app (and its compose activity)
-     * resolved from a {@code mailto:} {@code ACTION_SENDTO} probe, (2) untyped
-     * {@code ACTION_SEND} + {@code mailto:} selector (never {@code setType} + selector together,
-     * which made every {@code mailto:} filter fail with {@code MATCH_NO_TYPE}), and only then
-     * (3) the generic chooser. Planning lives in {@link FeedbackEmailIntentBuilder}.
-     */
-    private void launchFeedbackEmailIntent(PluginCall call, String email, String subject, String body, String mimeType, Uri contentUri) {
+    private static void purgeStaleFeedbackFiles(File dir, long nowMs) {
+        File[] existing = dir.listFiles();
+        if (existing == null) return;
+        for (File f : existing) {
+            if (f.isFile() && nowMs - f.lastModified() > FEEDBACK_CACHE_TTL_MS) {
+                //noinspection ResultOfMethodCallIgnored
+                f.delete();
+            }
+        }
+    }
+
+    private static File uniqueFeedbackFile(File dir, String fileName, long nowMs) {
+        File candidate = new File(dir, fileName);
+        if (!candidate.exists()) return candidate;
+        int dot = fileName.lastIndexOf('.');
+        String stem = dot > 0 ? fileName.substring(0, dot) : fileName;
+        String ext = dot > 0 ? fileName.substring(dot) : "";
+        return new File(dir, stem + "_" + (nowMs % 100000L) + ext);
+    }
+
+    private static KotoriDiagLog.ExportOptions buildDiagExportOptions(
+        Context context,
+        String subject,
+        String body,
+        String webLogText,
+        List<String> logcatLines
+    ) {
+        KotoriDiagLog.ExportOptions opts = new KotoriDiagLog.ExportOptions();
+        opts.appDisplayName = "Kotori";
+        opts.projectAlias = "kotori";
+        opts.subject = subject != null ? subject : "";
+        opts.userTitle = extractTitleFromSubject(subject);
+        opts.userDescription = body != null ? body : "";
+        opts.osInfo = "Android " + Build.VERSION.RELEASE + " (API " + Build.VERSION.SDK_INT + ")";
+        opts.deviceInfo = Build.MANUFACTURER + " " + Build.MODEL;
+        opts.locale = Locale.getDefault().toLanguageTag();
+        opts.uptimeMs = SystemClock.elapsedRealtime();
+        opts.crashFile = CrashLogRecorder.crashFile(context);
+        opts.webLogText = webLogText;
+        opts.logcatLines = logcatLines;
+        try {
+            PackageInfo info = context.getPackageManager().getPackageInfo(context.getPackageName(), 0);
+            opts.appVersion = info.versionName != null ? info.versionName : "";
+            opts.versionCode = PackageInfoCompat.getLongVersionCode(info);
+        } catch (Exception ignored) {
+            // Leave defaults when PackageInfo unavailable.
+        }
+        return opts;
+    }
+
+    private static String extractTitleFromSubject(String subject) {
+        if (subject == null) return "";
+        String trimmed = subject.trim();
+        int bracketEnd = trimmed.indexOf(']');
+        if (bracketEnd >= 0 && bracketEnd + 1 < trimmed.length()) {
+            return trimmed.substring(bracketEnd + 1).trim();
+        }
+        return trimmed;
+    }
+
+    private void launchFeedbackEmailIntent(
+        PluginCall call,
+        String email,
+        String subject,
+        String body,
+        List<StagedAttachment> staged
+    ) {
         Context context = getContext();
         String to = email == null ? "" : email.trim();
         String safeSubject = subject == null ? "" : subject;
         String safeBody = body == null ? "" : body;
+        List<String> mimes = new ArrayList<>(staged.size());
+        for (StagedAttachment att : staged) {
+            mimes.add(att.mimeType);
+        }
         List<FeedbackEmailIntentBuilder.SendTarget> targets;
         try {
-            targets = resolveFeedbackEmailTargets(context, to, mimeType);
+            targets = resolveFeedbackEmailTargets(context, to, mimes);
         } catch (Exception e) {
             targets = new ArrayList<>();
         }
-        List<FeedbackEmailIntentBuilder.Spec> plan = FeedbackEmailIntentBuilder.plan(targets, to, mimeType);
+        List<FeedbackEmailIntentBuilder.Spec> plan =
+            FeedbackEmailIntentBuilder.planForAttachments(targets, to, mimes);
         Exception lastError = null;
         for (FeedbackEmailIntentBuilder.Spec spec : plan) {
             try {
-                Intent send = buildFeedbackSendIntent(context, spec, to, safeSubject, safeBody, contentUri);
+                Intent send = buildFeedbackSendIntent(context, spec, to, safeSubject, safeBody, staged);
                 Intent toStart = send;
                 if (spec.strategy == FeedbackEmailIntentBuilder.Strategy.CHOOSER) {
                     toStart = Intent.createChooser(send, safeSubject.isEmpty() ? localizedSendFeedbackTitle(context) : safeSubject);
                     toStart.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_GRANT_READ_URI_PERMISSION);
                 }
                 if (spec.packageName != null) {
-                    context.grantUriPermission(spec.packageName, contentUri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                    for (StagedAttachment att : staged) {
+                        context.grantUriPermission(
+                            spec.packageName,
+                            att.uri,
+                            Intent.FLAG_GRANT_READ_URI_PERMISSION
+                        );
+                    }
                 }
                 context.startActivity(toStart);
                 JSObject ret = new JSObject();
@@ -441,7 +587,6 @@ public class KotoriTorrentPlugin extends Plugin {
                 call.resolve(ret);
                 return;
             } catch (ActivityNotFoundException | SecurityException e) {
-                // Try the next strategy (selector fallback, then chooser).
                 lastError = e;
             } catch (Exception e) {
                 lastError = e;
@@ -454,15 +599,10 @@ public class KotoriTorrentPlugin extends Plugin {
         }
     }
 
-    /**
-     * Resolves concrete email apps from a {@code mailto:} {@code ACTION_SENDTO} probe (default
-     * handler first when it is not a system resolver, then Gmail, then other handlers) and, for
-     * each, the {@code ACTION_SEND} activity and MIME type that accept the attachment.
-     */
     private static List<FeedbackEmailIntentBuilder.SendTarget> resolveFeedbackEmailTargets(
         Context context,
         String to,
-        String mimeType
+        List<String> attachmentMimes
     ) {
         PackageManager pm = context.getPackageManager();
         Intent mailtoProbe = new Intent(Intent.ACTION_SENDTO, Uri.parse(FeedbackEmailIntentBuilder.mailtoUri(to)));
@@ -476,73 +616,105 @@ public class KotoriTorrentPlugin extends Plugin {
         }
 
         List<String> candidates = new ArrayList<>();
-        addResolvedPackages(candidates, pm.queryIntentActivities(mailtoProbe, PackageManager.MATCH_DEFAULT_ONLY));
-        addResolvedPackages(candidates, pm.queryIntentActivities(mailtoProbe, 0));
+        Set<String> mailtoActivityNames = new HashSet<>();
+        addResolvedPackages(candidates, mailtoActivityNames, pm.queryIntentActivities(mailtoProbe, PackageManager.MATCH_DEFAULT_ONLY));
+        addResolvedPackages(candidates, mailtoActivityNames, pm.queryIntentActivities(mailtoProbe, 0));
 
         List<String> packages = FeedbackEmailIntentBuilder.orderEmailPackages(
             defaultPackage,
             defaultActivity,
             candidates,
-            context.getPackageName()
+            context.getPackageName(),
+            true
         );
 
-        List<FeedbackEmailIntentBuilder.SendTarget> targets = new ArrayList<>();
-        for (String pkg : packages) {
-            for (String type : FeedbackEmailIntentBuilder.sendTypeCandidates(mimeType)) {
-                Intent sendProbe = new Intent(Intent.ACTION_SEND);
-                sendProbe.setType(type);
-                sendProbe.setPackage(pkg);
-                List<ResolveInfo> sendActivities = pm.queryIntentActivities(sendProbe, PackageManager.MATCH_DEFAULT_ONLY);
-                if (sendActivities == null || sendActivities.isEmpty()) continue;
-                String className = null;
-                if (sendActivities.size() == 1 && sendActivities.get(0).activityInfo != null) {
-                    className = sendActivities.get(0).activityInfo.name;
+        return FeedbackEmailIntentBuilder.resolveTargets(
+            packages,
+            mailtoActivityNames,
+            attachmentMimes,
+            (pkg, action, probeType) -> {
+                Intent probe = new Intent(action);
+                probe.setType(probeType);
+                probe.setPackage(pkg);
+                List<ResolveInfo> sendActivities = pm.queryIntentActivities(probe, PackageManager.MATCH_DEFAULT_ONLY);
+                if (sendActivities == null || sendActivities.isEmpty()) {
+                    return Collections.emptyList();
                 }
-                targets.add(new FeedbackEmailIntentBuilder.SendTarget(pkg, className, type));
-                break;
+                List<String> names = new ArrayList<>(sendActivities.size());
+                for (ResolveInfo info : sendActivities) {
+                    if (info != null && info.activityInfo != null && pkg.equals(info.activityInfo.packageName)) {
+                        names.add(info.activityInfo.name);
+                    }
+                }
+                return names;
             }
-        }
-        return targets;
+        );
     }
 
-    private static void addResolvedPackages(List<String> out, List<ResolveInfo> infos) {
+    private static void addResolvedPackages(List<String> out, Set<String> activityNames, List<ResolveInfo> infos) {
         if (infos == null) return;
         for (ResolveInfo info : infos) {
             if (info != null && info.activityInfo != null && info.activityInfo.packageName != null) {
-                if (!out.contains(info.activityInfo.packageName)) out.add(info.activityInfo.packageName);
+                String pkg = info.activityInfo.packageName;
+                if (!FeedbackEmailIntentBuilder.isConcreteEmailApp(pkg, info.activityInfo.name, null)) continue;
+                if (info.activityInfo.name != null) activityNames.add(info.activityInfo.name);
+                if (!out.contains(pkg)) out.add(pkg);
             }
         }
     }
 
-    /** Converts a {@link FeedbackEmailIntentBuilder.Spec} into the concrete {@code ACTION_SEND} Intent. */
     private static Intent buildFeedbackSendIntent(
         Context context,
         FeedbackEmailIntentBuilder.Spec spec,
         String to,
         String subject,
         String body,
-        Uri contentUri
+        List<StagedAttachment> staged
     ) {
-        Intent send = new Intent(Intent.ACTION_SEND);
+        if (spec.strategy == FeedbackEmailIntentBuilder.Strategy.SENDTO) {
+            Uri mailto = Uri.parse(
+                "mailto:" + to + "?subject=" + Uri.encode(subject) + "&body=" + Uri.encode(body)
+            );
+            Intent sendTo = new Intent(Intent.ACTION_SENDTO, mailto);
+            sendTo.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            return sendTo;
+        }
+        Intent send = new Intent(spec.action);
         if (spec.type != null) send.setType(spec.type);
         if (!to.isEmpty()) send.putExtra(Intent.EXTRA_EMAIL, new String[] { to });
         send.putExtra(Intent.EXTRA_SUBJECT, subject);
         send.putExtra(Intent.EXTRA_TEXT, body);
-        send.putExtra(Intent.EXTRA_STREAM, contentUri);
-        send.setClipData(ClipData.newUri(context.getContentResolver(), "feedback_image", contentUri));
+        if (staged.size() >= 2 || FeedbackEmailIntentBuilder.ACTION_SEND_MULTIPLE.equals(spec.action)) {
+            ArrayList<Uri> uris = new ArrayList<>(staged.size());
+            for (StagedAttachment att : staged) {
+                uris.add(att.uri);
+            }
+            send.putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris);
+            if (!uris.isEmpty()) {
+                ClipData clip = ClipData.newRawUri("feedback_attachments", uris.get(0));
+                for (int i = 1; i < uris.size(); i++) {
+                    clip.addItem(new ClipData.Item(uris.get(i)));
+                }
+                send.setClipData(clip);
+            }
+        } else if (staged.size() == 1) {
+            Uri uri = staged.get(0).uri;
+            send.putExtra(Intent.EXTRA_STREAM, uri);
+            send.setClipData(ClipData.newRawUri("feedback_attachments", uri));
+        }
         send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
         if (spec.className != null) {
             send.setClassName(spec.packageName, spec.className);
         } else if (spec.packageName != null) {
             send.setPackage(spec.packageName);
         }
-        if (spec.selectorMailto != null) {
+        if (spec.hasSelector() && spec.selectorMailto != null) {
             send.setSelector(new Intent(Intent.ACTION_SENDTO, Uri.parse(spec.selectorMailto)));
         }
         return send;
     }
 
-    /** Keep only a safe basename (`[A-Za-z0-9._-]`, max 80 chars) with an image extension. */
+    /** Keep only a safe basename (`[A-Za-z0-9._-]`, max 80 chars) with an appropriate extension. */
     static String sanitizeFeedbackFileName(String rawName, String mimeType) {
         String name = rawName == null ? "" : rawName;
         int slash = Math.max(name.lastIndexOf('/'), name.lastIndexOf('\\'));
@@ -551,7 +723,9 @@ public class KotoriTorrentPlugin extends Plugin {
         if (name.length() > 80) name = name.substring(name.length() - 80);
         if (name.isEmpty() || !name.contains(".")) {
             String ext = "png";
-            if (mimeType != null && mimeType.startsWith("image/")) {
+            if ("text/plain".equalsIgnoreCase(mimeType)) {
+                ext = "txt";
+            } else if (mimeType != null && mimeType.startsWith("image/")) {
                 String sub = mimeType.substring(6).toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]", "");
                 if (sub.equals("jpeg")) sub = "jpg";
                 if (!sub.isEmpty()) ext = sub;
@@ -660,6 +834,7 @@ public class KotoriTorrentPlugin extends Plugin {
     }
 
     private void onSystemUtteranceError(String utteranceId) {
+        KotoriDiagLog.shared().record("TTS", "system utterance error id=" + utteranceId + ", falling back online");
         mainHandler.post(() -> {
             ActiveSystemSpeech cur = activeSystemSpeech;
             if (cur == null) return;
@@ -680,6 +855,7 @@ public class KotoriTorrentPlugin extends Plugin {
         try {
             tts = new TextToSpeech(getContext().getApplicationContext(), status -> mainHandler.post(() -> onTtsInit(status)));
         } catch (Exception e) {
+            KotoriDiagLog.shared().record("TTS", "initTts exception: " + e.getMessage());
             tts = null;
             ttsInitFailed = true;
             ttsInitDone = true;
@@ -1324,6 +1500,7 @@ public class KotoriTorrentPlugin extends Plugin {
             selectedIndexes
         );
         sessions.put(taskId, session);
+        KotoriDiagLog.shared().record("TORRENT", "start taskId=" + taskId + " maxPeers=" + maxPeers);
         session.start();
         call.resolve();
     }
@@ -1333,6 +1510,7 @@ public class KotoriTorrentPlugin extends Plugin {
         String taskId = call.getString("taskId");
         TorrentSession session = taskId != null ? sessions.remove(taskId) : null;
         if (session != null) {
+            KotoriDiagLog.shared().record("TORRENT", "pause taskId=" + taskId);
             session.stop("pause");
         }
         call.resolve();
@@ -1344,6 +1522,7 @@ public class KotoriTorrentPlugin extends Plugin {
         boolean deleteFiles = Boolean.TRUE.equals(call.getBoolean("deleteFiles", true));
         TorrentSession session = taskId != null ? sessions.remove(taskId) : null;
         if (session != null) {
+            KotoriDiagLog.shared().record("TORRENT", "cancel taskId=" + taskId + " deleteFiles=" + deleteFiles);
             session.stop("cancel");
             if (deleteFiles) {
                 deleteRecursive(new File(session.targetDir));

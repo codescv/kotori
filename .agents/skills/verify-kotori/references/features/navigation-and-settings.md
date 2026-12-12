@@ -21,7 +21,7 @@ watches:
 ## Selectors (`data-testid`)
 - Shell & Persona: `data-testid="brand-persona-trigger"`, `data-testid="assistant-avatar"`, `data-testid="persona-avatar-presets"`, `data-testid="persona-avatar-file"`, `data-testid="persona-preset-<id>"`.
 - Settings sections: `data-testid="settings-ai"`, `data-testid="settings-dictionary"`, `data-testid="settings-learning"`, `data-testid="settings-appearance"`, `data-testid="settings-media"`, `data-testid="settings-about"`, `data-testid="settings-about-platform"`.
-- Forms & dialogs: `data-testid="gemini-fields"`, `data-testid="vertex-fields"`, `data-testid="ai-clear-cache-btn"`, `data-testid="settings-furigana-mode"`, `data-testid="settings-app-icon"`, `data-testid="dict-manage-btn"`, `data-testid="dict-manage-dialog"`, `data-testid="dict-manage-close-btn"`, `data-testid="open-agent-feedback-btn"`, `data-testid="agent-feedback-dialog"`.
+- Forms & dialogs: `data-testid="gemini-fields"`, `data-testid="vertex-fields"`, `data-testid="ai-clear-cache-btn"`, `data-testid="settings-furigana-mode"`, `data-testid="settings-app-icon"`, `data-testid="dict-manage-btn"`, `data-testid="dict-manage-dialog"`, `data-testid="dict-manage-close-btn"`, `data-testid="open-agent-feedback-btn"`, `data-testid="agent-feedback-dialog"`, `data-testid="agent-feedback-include-logs"`.
 - Updater: `data-testid="update-banner"`, `data-testid="settings-update-section"`, `data-testid="check-update-btn"`.
 
 ## Shortcuts & Gestures
@@ -48,5 +48,6 @@ watches:
 - `packages/ui/src/features/settings/AiProviderForm.tsx`
 - `packages/ui/src/features/settings/sections/DictionarySection.tsx`
 - `packages/ui/src/features/settings/AgentFeedbackSection.tsx`
+- `packages/ui/src/features/settings/webDiagLog.ts`
 - `packages/ui/src/features/updater/UpdateBanner.tsx`
 - `packages/ui/src/hooks/useMediaQuery.ts`

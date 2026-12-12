@@ -30,6 +30,7 @@ import { App } from '@capacitor/app';
 import { Capacitor, registerPlugin } from '@capacitor/core';
 import { Directory, Filesystem } from '@capacitor/filesystem';
 import type { AppIconId, ScreenImmersiveOptions, ScreenOrientationMode } from '@kotori/core';
+import { recordWebDiag } from '@kotori/ui/web-diag-log';
 import { KotoriError } from './adapters/core';
 import type {
   AndroidTorrentEngine,
@@ -58,15 +59,21 @@ interface FilePickerPlugin {
 
 interface KotoriTorrentNativePlugin {
   openExternal(options: { url: string }): Promise<void>;
-  /** Agent feedback email with an image: `ACTION_SEND` + FileProvider `EXTRA_STREAM` (used by `@kotori/ui` via `window.Capacitor.Plugins`). */
+  /** Agent feedback email with optional image and/or diagnostic logs (used by `@kotori/ui` via `window.Capacitor.Plugins`). */
   sendFeedbackEmail?(options: {
     email: string;
     subject: string;
     body: string;
-    fileName: string;
-    mimeType: string;
-    base64: string;
-  }): Promise<{ ok: boolean; mode: 'email' | 'chooser' }>;
+    fileName?: string;
+    mimeType?: string;
+    base64?: string;
+    includeLogs?: boolean;
+    webLogText?: string;
+  }): Promise<{
+    ok?: boolean;
+    mode?: 'email' | 'chooser' | 'share' | 'mailto' | 'cancelled';
+    copiedRecipient?: boolean;
+  } | void>;
   setAppIcon(options: { iconId: AppIconId }): Promise<{ iconId: AppIconId; changed: boolean }>;
   setUiLocale?(options: { locale: string; resolvedLocale: string }): Promise<void>;
   setImmersive?(options: { immersive: boolean; orientation: ScreenOrientationMode }): Promise<void>;
@@ -121,6 +128,7 @@ function createNativeTorrentEngine(): AndroidTorrentEngine {
           ...(request.fileIndexes ? { fileIndexes: [...request.fileIndexes] } : {}),
         });
       } catch (error) {
+        recordWebDiag('TORRENT', `startTorrent failed: ${error instanceof Error ? error.message : String(error)}`);
         await listener.remove();
         throw error;
       }
@@ -265,7 +273,7 @@ export async function resolveDeps(overrides: Partial<CapacitorHostDeps>): Promis
     try {
       version = (await App.getInfo()).version;
     } catch {
-      version = '0.1.52';
+      version = '0.1.53';
     }
   }
   return {
@@ -328,6 +336,7 @@ export async function resolveDeps(overrides: Partial<CapacitorHostDeps>): Promis
           try {
             await KotoriTorrent.openExternal({ url });
           } catch (error) {
+            recordWebDiag('BRIDGE', `openExternal failed: ${error instanceof Error ? error.message : String(error)}`);
             if (isUnimplemented(error)) window.location.href = url;
             else throw KotoriError.wrap(error, 'io');
           }

@@ -1,8 +1,10 @@
-import { act, cleanup, fireEvent, screen, within } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { useSnackbarStore } from '../../stores/snackbar';
 import { renderWithHost, resetStores } from '../../test/utils';
 import { AgentFeedbackSection } from './AgentFeedbackSection';
 import { AGENT_FEEDBACK_EMAIL_STORAGE_KEY, writeAgentFeedbackEmail } from './agentFeedback';
+import { clearWebDiagLogForTests, recordWebDiag } from './webDiagLog';
 
 /** Types `text` one character at a time (each keystroke re-renders the section). */
 function typeChars(el: HTMLElement, text: string): void {
@@ -27,7 +29,9 @@ describe('AgentFeedbackSection focus', () => {
   });
   afterEach(() => {
     cleanup();
+    clearWebDiagLogForTests();
     localStorage.removeItem(AGENT_FEEDBACK_EMAIL_STORAGE_KEY);
+    delete (window as Window & { Capacitor?: unknown }).Capacitor;
   });
 
   it('without a saved email: opens on the email box, then keeps focus on 标题 / 问题描述 while typing', () => {
@@ -90,5 +94,57 @@ describe('AgentFeedbackSection focus', () => {
     dialog = openDialog();
     expect(document.activeElement).toBe(within(dialog).getByTestId('agent-feedback-email-input'));
     expect(within(dialog).getByTestId('agent-feedback-summary-input')).not.toHaveAttribute('data-autofocus');
+  });
+
+  it('defaults diagnostic logs toggle ON, routes log-only native sends, keeps content gate, and shows iOS share toast', async () => {
+    writeAgentFeedbackEmail('agent@example.com');
+    recordWebDiag('TORRENT', 'peer error api_key=secretKey99');
+    const sendFeedbackEmail = vi.fn(async (_opts: unknown) => ({ ok: true, mode: 'share', copiedRecipient: true }));
+    (window as Window & { Capacitor?: unknown }).Capacitor = {
+      isNativePlatform: () => true,
+      Plugins: { KotoriTorrent: { sendFeedbackEmail } },
+    };
+
+    const { host } = renderWithHost(<AgentFeedbackSection />);
+    const openExternalSpy = vi.spyOn(host.files, 'openExternal');
+    const dialog = openDialog();
+
+    const logSwitch = within(dialog).getByTestId('agent-feedback-include-logs');
+    expect(logSwitch).toHaveAttribute('aria-checked', 'true');
+
+    // Toggle ON must NOT bypass the title/details/image content gate.
+    fireEvent.click(within(dialog).getByTestId('send-agent-feedback-btn'));
+    expect(within(dialog).getByRole('alert')).toBeInTheDocument();
+    expect(sendFeedbackEmail).not.toHaveBeenCalled();
+
+    // Native log-only send (no image) -> routes to KotoriTorrent.sendFeedbackEmail with includeLogs + webLogText
+    fireEvent.change(within(dialog).getByTestId('agent-feedback-summary-input'), {
+      target: { value: '视频解码卡顿' },
+    });
+    fireEvent.click(within(dialog).getByTestId('send-agent-feedback-btn'));
+
+    await waitFor(() => expect(sendFeedbackEmail).toHaveBeenCalledTimes(1));
+    expect(openExternalSpy).not.toHaveBeenCalled();
+    const payload = sendFeedbackEmail.mock.calls[0]?.[0] as Record<string, unknown>;
+    expect(payload.email).toBe('agent@example.com');
+    expect(payload.includeLogs).toBe(true);
+    expect(payload.base64).toBeUndefined();
+    expect(String(payload.webLogText ?? '')).toContain('[TORRENT] peer error api_key=<redacted>');
+    expect(String(payload.webLogText ?? '')).not.toContain('secretKey99');
+    expect(useSnackbarStore.getState().queue[0]?.text).toContain('Gmail');
+
+    // Reopen, toggle logs OFF, no image -> falls back to mailto: via openExternal
+    const reopened = openDialog();
+    const reopenedSwitch = within(reopened).getByTestId('agent-feedback-include-logs');
+    expect(reopenedSwitch).toHaveAttribute('aria-checked', 'true');
+    fireEvent.click(reopenedSwitch);
+    expect(reopenedSwitch).toHaveAttribute('aria-checked', 'false');
+
+    fireEvent.change(within(reopened).getByTestId('agent-feedback-summary-input'), {
+      target: { value: '无日志纯文本反馈' },
+    });
+    fireEvent.click(within(reopened).getByTestId('send-agent-feedback-btn'));
+    await waitFor(() => expect(openExternalSpy).toHaveBeenCalledTimes(1));
+    expect(sendFeedbackEmail).toHaveBeenCalledTimes(1);
   });
 });
