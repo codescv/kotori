@@ -33,6 +33,7 @@ watches:
 - Same-sentence re-clicks (`useBreakdownStore.open`) mutate only `focusCharIndex` (0 ms, no `ai.explain` network call); new sentences abort any previous in-flight `AbortController`.
 - Opening with chunk #0 (or no focus) anchors scroll container at `scrollTop = 0` so sticky sentence, translation, and first chunk remain immediately visible.
 - Sticky `breakdown-sentence` header reserves vertical breathing room for `<rt>` furigana above a `1px` `outline-variant` bottom divider, and activating any chunk card (`index > 0`) snaps scroll alignment to whole-card boundaries (`computeAlignedChunkScrollTop`) so no preceding card or sentence block is left half-sliced under the sticky edge.
+- Spoken evolution callouts (`.k-chunk-card__spoken`) constrain content to `minmax(0, 1fr)` with zero horizontal overflow/scrollbar and display optional `formality` as a labeled `role="meter"` `.k-formality` pill inside `.k-chunk-card__spoken-head` above the wrapped derivation text.
 
 ## Gotchas
 - In `Player` (desktop expanded), closing breakdown via `Escape` switches the `SideSheet` tab back to `transcript` (the `SideSheet` itself stays docked); in `MangaReader` and mobile `BottomSheet`, `Escape` dismisses the breakdown sheet completely.

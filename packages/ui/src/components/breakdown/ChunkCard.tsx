@@ -247,6 +247,10 @@ function ChunkCardImpl({
   const textbook = chunk.textbookForm.trim();
   const showTextbook = textbook !== '' && (textbook !== surface || evolved !== undefined);
   const formality = evolved?.formality;
+  const formalityPct =
+    formality !== undefined && Number.isFinite(formality)
+      ? Math.min(100, Math.max(0, Math.round(formality * 100)))
+      : undefined;
 
   const grammarList = grammar ?? [];
   const patternTrimmed = chunk.grammarPattern?.trim() ?? '';
@@ -299,15 +303,26 @@ function ChunkCardImpl({
           <span className="k-chunk-card__emoji" aria-hidden>
             🔥
           </span>
-          <span className="k-chunk-card__row-label">
-            {t('breakdown.spoken')} · <b>{evolved.kind}</b>
-          </span>
-          <span className="k-chunk-card__row-value">{evolved.derivation}</span>
-          {formality !== undefined && (
-            <span className="k-formality" title={`${t('breakdown.formality')} ${Math.round(formality * 100)}%`}>
-              <span className="k-formality__bar" style={{ width: `${Math.round(formality * 100)}%` }} />
+          <div className="k-chunk-card__spoken-head">
+            <span className="k-chunk-card__row-label">
+              {t('breakdown.spoken')} · <b>{evolved.kind}</b>
             </span>
-          )}
+            {formalityPct !== undefined && (
+              <span
+                className="k-formality"
+                role="meter"
+                aria-label={t('breakdown.formality')}
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuenow={formalityPct}
+                aria-valuetext={`${t('breakdown.formality')} ${formalityPct}%`}
+                title={`${t('breakdown.formality')} ${formalityPct}%`}
+              >
+                {t('breakdown.formality')} {formalityPct}%
+              </span>
+            )}
+          </div>
+          <span className="k-chunk-card__row-value">{evolved.derivation}</span>
         </div>
       )}
       {hasGrammar && (

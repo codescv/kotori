@@ -97,6 +97,38 @@ test.describe('@ai-breakdown AI Breakdown', () => {
       expect(lightLayout!.clippedCards).toBe(0);
       expect(lightLayout!.clippedBlock).toBe(false);
 
+      // Spoken evolution callout renders formality as a labeled inline header pill with zero overflow/scrollbar
+      const spokenCallout = activeChunk.locator('.k-chunk-card__spoken');
+      await expect(spokenCallout).toBeVisible();
+      const spokenLayout = await spokenCallout.evaluate((el) => {
+        const cs = getComputedStyle(el);
+        const box = el.getBoundingClientRect();
+        const badge = el.querySelector<HTMLElement>('.k-chunk-card__spoken-head [role="meter"].k-formality');
+        const value = el.querySelector<HTMLElement>('.k-chunk-card__row-value');
+        const badgeBox = badge?.getBoundingClientRect() ?? null;
+        const valueBox = value?.getBoundingClientRect() ?? null;
+        return {
+          scrollWidth: el.scrollWidth,
+          clientWidth: el.clientWidth,
+          overflowX: cs.overflowX,
+          hasLegacyBar: el.querySelector('.k-formality__bar') !== null,
+          badgeText: badge?.textContent?.trim() ?? '',
+          badgeInside:
+            badgeBox !== null &&
+            badgeBox.left >= box.left - 1 &&
+            badgeBox.right <= box.right + 1 &&
+            badgeBox.top >= box.top - 1 &&
+            badgeBox.bottom <= box.bottom + 1,
+          badgeAboveValue: badgeBox !== null && valueBox !== null && badgeBox.bottom <= valueBox.top + 1,
+        };
+      });
+      expect(spokenLayout.scrollWidth).toBeLessThanOrEqual(spokenLayout.clientWidth + 1);
+      expect(spokenLayout.overflowX).toBe('visible');
+      expect(spokenLayout.hasLegacyBar).toBe(false);
+      expect(spokenLayout.badgeText).toMatch(/10%/);
+      expect(spokenLayout.badgeInside).toBe(true);
+      expect(spokenLayout.badgeAboveValue).toBe(true);
+
       await captureScoutScreenshot(page, '03-ai-breakdown-desktop');
 
       // Verify identical sticky divider & zero clipping under dark color scheme.
@@ -117,6 +149,71 @@ test.describe('@ai-breakdown AI Breakdown', () => {
       errors.assertZeroErrors('ai-breakdown anime');
     } finally {
       await context.close();
+    }
+  });
+
+  test('spoken evolution callout stays overflow-free with readable formality pill across dark desktop and mobile', async ({
+    browser,
+    baseURL,
+  }) => {
+    for (const cfg of [
+      { preset: 'desktop' as const, theme: 'dark', label: 'ai-breakdown spoken dark desktop' },
+      { preset: 'mobile' as const, theme: 'light', label: 'ai-breakdown spoken light mobile' },
+    ]) {
+      const { context, page, errors } = await openPresetPage(
+        browser,
+        cfg.preset,
+        `/?episode=series-kotori-ep1&latency=0&theme=${cfg.theme}`,
+        baseURL,
+      );
+      try {
+        const row = page.getByTestId('transcript-row').filter({ hasText: '食べてんじゃねぇよ！' }).first();
+        await expect(row).toBeVisible();
+        await row.locator('.k-transcript__time').click();
+        await page.keyboard.press('Space');
+        await page.getByTestId('overlay-cue').first().locator('.k-glyph').first().click();
+
+        const panel = page.getByTestId('ai-breakdown-panel');
+        await expect(panel).toBeVisible();
+        const chunk = panel.getByTestId('chunk-c1');
+        await chunk.click();
+        const spoken = chunk.locator('.k-chunk-card__spoken');
+        await expect(spoken).toBeVisible();
+
+        const metrics = await spoken.evaluate((el) => {
+          const box = el.getBoundingClientRect();
+          const badge = el.querySelector<HTMLElement>('[role="meter"].k-formality');
+          const value = el.querySelector<HTMLElement>('.k-chunk-card__row-value');
+          const badgeBox = badge?.getBoundingClientRect() ?? null;
+          const valueBox = value?.getBoundingClientRect() ?? null;
+          return {
+            scrollWidth: el.scrollWidth,
+            clientWidth: el.clientWidth,
+            overflowX: getComputedStyle(el).overflowX,
+            hasLegacyBar: el.querySelector('.k-formality__bar') !== null,
+            badgeText: badge?.textContent?.trim() ?? '',
+            badgeWidth: badgeBox?.width ?? 0,
+            badgeHeight: badgeBox?.height ?? 0,
+            badgeRightClipped: badgeBox ? badgeBox.right > box.right + 1 : true,
+            valueRightClipped: valueBox ? valueBox.right > box.right + 1 : true,
+            badgeAboveValue: badgeBox !== null && valueBox !== null && badgeBox.bottom <= valueBox.top + 1,
+          };
+        });
+        expect(metrics.scrollWidth, cfg.label).toBeLessThanOrEqual(metrics.clientWidth + 1);
+        expect(metrics.overflowX, cfg.label).toBe('visible');
+        expect(metrics.hasLegacyBar, cfg.label).toBe(false);
+        expect(metrics.badgeText, cfg.label).toMatch(/10%/);
+        expect(metrics.badgeWidth, cfg.label).toBeGreaterThan(32);
+        expect(metrics.badgeHeight, cfg.label).toBeGreaterThanOrEqual(14);
+        expect(metrics.badgeRightClipped, cfg.label).toBe(false);
+        expect(metrics.valueRightClipped, cfg.label).toBe(false);
+        expect(metrics.badgeAboveValue, cfg.label).toBe(true);
+
+        await assertNoHorizontalOverflow(page, cfg.label);
+        errors.assertZeroErrors(cfg.label);
+      } finally {
+        await context.close();
+      }
     }
   });
 

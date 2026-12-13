@@ -765,12 +765,27 @@ textarea.k-field__input ~ .k-field__label { top: 18px; }
 .k-chunk-card.is-active .k-chunk-card__reading { color: inherit; opacity: 0.75; }
 .k-chunk-card__row { display: grid; grid-template-columns: 22px auto 1fr; align-items: baseline; gap: 4px 8px; margin: 4px 0 0 0; font: var(--md-sys-typescale-body-medium); }
 .k-chunk-card__row-label { font: var(--md-sys-typescale-label-medium); opacity: 0.8; white-space: nowrap; }
-.k-chunk-card__row-value { overflow-wrap: anywhere; }
+.k-chunk-card__row-value { overflow-wrap: anywhere; min-width: 0; }
 .k-chunk-card__textbook .k-chunk-card__row-value { font-weight: 600; }
-.k-chunk-card__spoken { padding: 6px 8px; margin-top: 6px; border-radius: var(--md-sys-shape-corner-small); background: color-mix(in srgb, var(--md-sys-color-tertiary-container) 70%, transparent); color: var(--md-sys-color-on-tertiary-container); }
-.k-chunk-card__spoken .k-chunk-card__row-value, .k-chunk-card__spoken .k-formality { grid-column: 2 / -1; }
-.k-formality { display: block; height: 4px; border-radius: 2px; background: color-mix(in srgb, currentColor 20%, transparent); overflow: hidden; }
-.k-formality__bar { display: block; height: 100%; background: currentColor; border-radius: 2px; }
+.k-chunk-card__spoken {
+  grid-template-columns: 22px minmax(0, 1fr);
+  padding: 6px 8px; margin-top: 6px; border-radius: var(--md-sys-shape-corner-small);
+  background: color-mix(in srgb, var(--md-sys-color-tertiary-container) 70%, transparent);
+  color: var(--md-sys-color-on-tertiary-container);
+}
+.k-chunk-card__spoken-head {
+  grid-column: 2 / -1; min-width: 0;
+  display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 8px;
+}
+.k-chunk-card__spoken .k-chunk-card__row-label { white-space: normal; overflow-wrap: anywhere; min-width: 0; }
+.k-chunk-card__spoken .k-chunk-card__row-value { grid-column: 2 / -1; min-width: 0; }
+.k-formality {
+  display: inline-flex; align-items: center; flex-shrink: 0;
+  padding: 1px 7px; border-radius: 999px;
+  font: var(--md-sys-typescale-label-small); line-height: 1.4; white-space: nowrap;
+  background: color-mix(in srgb, currentColor 12%, transparent);
+  color: inherit;
+}
 .k-chunk-card__meaning { margin: 8px 0 0; font: var(--md-sys-typescale-body-large); }
 .k-chunk-card__nuance { margin: 4px 0 0; font: var(--md-sys-typescale-body-medium); opacity: 0.85; }
 .k-chunk-card__warn { margin: 4px 0 0; font: var(--md-sys-typescale-body-small); color: var(--md-sys-color-error); }

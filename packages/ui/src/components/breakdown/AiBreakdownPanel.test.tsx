@@ -69,6 +69,39 @@ describe('AiBreakdownPanel – bidirectional chunk highlight', () => {
     // 📘 textbook form + 🔥 spoken evolution shown on the card
     expect(screen.getByTestId('chunk-c1').textContent).toContain('ているのではない');
     expect(screen.getByTestId('chunk-c1').textContent).toContain('🔥');
+    const c1 = screen.getByTestId('chunk-c1');
+    const spoken = c1.querySelector('.k-chunk-card__spoken');
+    expect(spoken).not.toBeNull();
+    const formalityMeter = spoken?.querySelector('.k-chunk-card__spoken-head [role="meter"].k-formality');
+    expect(formalityMeter).not.toBeNull();
+    expect(formalityMeter).toHaveTextContent('正式度 10%');
+    expect(formalityMeter).toHaveAttribute('aria-valuenow', '10');
+    expect(formalityMeter).toHaveAttribute('aria-valuemin', '0');
+    expect(formalityMeter).toHaveAttribute('aria-valuemax', '100');
+    // Legacy unlabeled bottom progress track (which looked like a stray horizontal scrollbar) is gone.
+    expect(spoken?.querySelector('.k-formality__bar')).toBeNull();
+  });
+
+  it('spoken evolution formality pill clamps out-of-range values and omits when absent', () => {
+    const custom: SentenceExplanation = {
+      ...EXPL,
+      chunks: EXPL.chunks.map((c, idx) =>
+        idx === 1 && c.spokenEvolution
+          ? { ...c, spokenEvolution: { ...c.spokenEvolution, formality: 1.4 } }
+          : idx === 2
+            ? {
+                ...c,
+                textbookForm: 'ですよ',
+                spokenEvolution: { kind: '省略', derivation: 'ですよ → よ' },
+              }
+            : c,
+      ),
+    };
+    render(<Harness explanation={custom} />);
+    const c1Meter = screen.getByTestId('chunk-c1').querySelector('[role="meter"].k-formality');
+    expect(c1Meter).toHaveTextContent('正式度 100%');
+    expect(c1Meter).toHaveAttribute('aria-valuenow', '100');
+    expect(screen.getByTestId('chunk-c2').querySelector('.k-formality')).toBeNull();
   });
 
   it('chunk card click → reverse-highlights the span in the sentence', () => {
