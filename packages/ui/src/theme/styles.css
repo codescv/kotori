@@ -654,14 +654,15 @@ textarea.k-field__input ~ .k-field__label { top: 18px; }
 @keyframes k-shimmer { from { background-position: 200% 0; } to { background-position: -200% 0; } }
 
 /* ---- AI breakdown panel ------------------------------------------------------------- */
-.k-breakdown { display: flex; flex-direction: column; gap: 12px; padding-top: 4px; }
+.k-breakdown { display: flex; flex-direction: column; gap: 12px; padding-top: 0; }
 .k-breakdown__sentence-block { display: flex; flex-direction: column; gap: 8px; }
 .k-breakdown__sentence {
   font-size: var(--kotori-jp-sentence-size); line-height: 2.1; font-weight: 500; letter-spacing: 0.02em;
   /* Always visible while chunk cards scroll, so both highlight directions stay in view. */
-  position: sticky; top: 0; z-index: 3; padding: 4px 0;
+  position: sticky; top: 0; z-index: 3; padding: 12px 0 10px;
   background: var(--k-breakdown-bg, var(--md-sys-color-surface));
-  box-shadow: 0 6px 6px -6px color-mix(in srgb, var(--md-sys-color-shadow) 40%, transparent);
+  border-bottom: 1px solid var(--md-sys-color-outline-variant);
+  box-shadow: 0 4px 8px -6px color-mix(in srgb, var(--md-sys-color-shadow) 28%, transparent);
 }
 .k-side-sheet, .k-bottom-sheet { --k-breakdown-bg: var(--md-sys-color-surface-container-low); }
 .k-breakdown__meta { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
@@ -680,7 +681,7 @@ textarea.k-field__input ~ .k-field__label { top: 18px; }
 .k-breakdown__literal { margin: 0; font: var(--md-sys-typescale-body-medium); color: var(--md-sys-color-on-surface-variant); }
 .k-breakdown__bubble-crop {
   display: flex; flex-direction: column; align-items: center; gap: 4px;
-  padding: 8px; border-radius: var(--md-sys-shape-corner-medium);
+  margin-top: 8px; padding: 8px; border-radius: var(--md-sys-shape-corner-medium);
   background: var(--md-sys-color-surface-container); cursor: pointer;
   border: 1px solid var(--md-sys-color-outline-variant);
 }
@@ -720,7 +721,7 @@ textarea.k-field__input ~ .k-field__label { top: 18px; }
 .k-breakdown--empty, .k-breakdown--error { padding: 32px 8px; text-align: center; align-items: center; }
 .k-breakdown.is-loading { gap: 16px; }
 
-.k-chunk-list { display: flex; flex-direction: column; gap: 8px; }
+.k-chunk-list { display: flex; flex-direction: column; gap: 10px; }
 .k-chunk-card {
   position: relative; padding: 12px 14px; border-radius: var(--md-sys-shape-corner-medium);
   background: var(--md-sys-color-surface-container); border: 1px solid transparent; cursor: pointer;

@@ -8,28 +8,34 @@
   touch-action: pan-y;
 }
 
-/* B7: the sticky sentence gets a solid backdrop + bottom padding so scrolled cards never bleed under it. */
+/* B7: the sticky sentence gets a solid backdrop, furigana breathing room, and a crisp divider so scrolled cards never bleed under it. */
 .k-breakdown > .k-breakdown__sentence {
   background: var(--k-breakdown-bg, var(--md-sys-color-surface));
-  padding-bottom: 6px;
+  padding: 12px 0 10px;
+  border-bottom: 1px solid var(--md-sys-color-outline-variant);
 }
 
-/* Unified 0-tab flow: tighten scroll-margin-top now that the 48px tab bar is gone. */
+/* Keep breathing space above the chunk list and below the sticky sentence divider. */
+.k-breakdown .k-chunk-list {
+  padding-top: 2px;
+}
+
+/* Unified 0-tab flow: keep fallback scroll-margin-top clear of the sticky sentence + divider. */
 .k-breakdown .k-chunk-card {
-  scroll-margin-top: 84px;
+  scroll-margin-top: 96px;
 }
 
 /* Compact spacing inside mobile BottomSheet so peek (52vh) fits sentence + translation + active chunk + dict. */
 .k-bottom-sheet .k-breakdown {
   gap: 8px;
-  padding-top: 2px;
+  padding-top: 0;
 }
 .k-bottom-sheet .k-breakdown__sentence-block {
   gap: 6px;
 }
 .k-bottom-sheet .k-breakdown > .k-breakdown__sentence {
-  line-height: 1.9;
-  padding: 2px 0 4px;
+  line-height: 1.95;
+  padding: 8px 0 8px;
 }
 .k-bottom-sheet .k-breakdown__meta {
   gap: 4px;
@@ -250,7 +256,7 @@
 .k-dict-candidate__hw { font-weight: 600; }
 
 /* Auto-scroll margin in VocabList so the sticky sentence header never obscures the focused word. */
-.k-vocab-list > .k-vocab { scroll-margin: 96px 0 8px; }
+.k-vocab-list > .k-vocab { scroll-margin: 104px 0 8px; }
 
 /* Inline compact VocabItem cards inside the active ChunkCard. */
 .k-breakdown .k-chunk-card__vocab {

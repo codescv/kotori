@@ -4,11 +4,12 @@
  * nuance, and active-expand vocabulary (full `<VocabItem compact />` on the
  * active card, clickable 1-line lemma chips on inactive cards).
  *
- * When `active` it is highlighted and scrolled into view (`block: 'nearest'`,
- * `behavior: 'auto'`) — except the first card, which never calls
- * `scrollIntoView`: its `scroll-margin` would push the sentence meta /
- * translation under the sticky sentence header. Re-activating card #0 instead
- * resets its scroll container to `scrollTop = 0`.
+ * When `active` it is highlighted and aligned cleanly below the sticky
+ * `.k-breakdown__sentence` header (`computeAlignedChunkScrollTop`) so no
+ * preceding card or sentence block is left half-sliced across the sticky edge —
+ * except the first card, which never scrolls down (its `scroll-margin` would
+ * push the sentence meta / translation under the sticky sentence header);
+ * re-activating card #0 instead resets its scroll container to `scrollTop = 0`.
  *
  * Redundant lines are dropped: the reading when it equals the surface (pure
  * kana chunks), and 📘 textbook form when it equals the surface with no 🔥
@@ -49,6 +50,162 @@ function scrollContainerOf(el: HTMLElement | null): HTMLElement | undefined {
   return undefined;
 }
 
+export interface ChunkScrollBounds {
+  readonly top: number;
+  readonly bottom: number;
+}
+
+export interface ChunkScrollAlignInput {
+  /** Content-space `{ top, bottom }` (relative to scroller `scrollTop = 0`) for each chunk card in order. */
+  readonly cards: readonly ChunkScrollBounds[];
+  /** Content-space bounds of the block immediately above card #0 (e.g. `.k-breakdown__sentence-block`). */
+  readonly beforeFirstCard?: ChunkScrollBounds | undefined;
+  /** Index of the active chunk card (must be `> 0`). */
+  readonly targetIndex: number;
+  /** Current `scroller.scrollTop`. */
+  readonly currentScrollTop: number;
+  /** Visible viewport height of `scroller` (`scroller.clientHeight`). */
+  readonly viewportHeight: number;
+  /** Maximum valid `scrollTop` (`Math.max(0, scroller.scrollHeight - scroller.clientHeight)`). */
+  readonly maxScrollTop: number;
+  /** Height of the sticky sentence header anchored at `top: 0` of `scroller` (`0` if not sticky). */
+  readonly stickyHeight: number;
+  /** Desired breathing gap (px) below the sticky header. Defaults to `12`. */
+  readonly topGap?: number | undefined;
+  /** Desired breathing gap (px) above the bottom edge of the viewport. Defaults to `8`. */
+  readonly bottomGap?: number | undefined;
+}
+
+/**
+ * Computes a whole-card-aligned `scrollTop` for activating chunk `targetIndex > 0`
+ * below the sticky `.k-breakdown__sentence` header so neither the active card
+ * nor any preceding card / sentence block is left half-sliced across the sticky
+ * divider. Returns `null` when the current scroll position is already clean.
+ */
+export function computeAlignedChunkScrollTop(input: ChunkScrollAlignInput): number | null {
+  const {
+    cards,
+    beforeFirstCard,
+    targetIndex,
+    currentScrollTop,
+    viewportHeight,
+    maxScrollTop,
+    stickyHeight,
+    topGap = 12,
+    bottomGap = 8,
+  } = input;
+  if (viewportHeight <= 0 || maxScrollTop <= 0 || targetIndex <= 0 || targetIndex >= cards.length) {
+    return null;
+  }
+  const target = cards[targetIndex]!;
+  const clamp = (v: number): number => Math.max(0, Math.min(maxScrollTop, Math.round(v)));
+
+  const hasClippedTop = (s: number): boolean => {
+    if (
+      beforeFirstCard !== undefined &&
+      beforeFirstCard.top - s < stickyHeight - 1 &&
+      beforeFirstCard.bottom - s > stickyHeight + 1
+    ) {
+      return true;
+    }
+    for (const c of cards) {
+      if (c.top - s < stickyHeight - 1 && c.bottom - s > stickyHeight + 1) return true;
+    }
+    return false;
+  };
+
+  const fitsTarget = (s: number): boolean =>
+    target.top - s >= stickyHeight + 4 && target.bottom - s <= viewportHeight - bottomGap;
+
+  if (fitsTarget(currentScrollTop) && !hasClippedTop(currentScrollTop)) {
+    return null;
+  }
+
+  const alignedTopForCard = (idx: number): number => {
+    const card = cards[idx]!;
+    const ideal = Math.floor(card.top - (stickyHeight + topGap));
+    const prevBottom = idx === 0 ? beforeFirstCard?.bottom : cards[idx - 1]?.bottom;
+    if (prevBottom === undefined) return clamp(ideal);
+    const minHidePrev = Math.ceil(prevBottom - stickyHeight) + 1;
+    const maxSafe = Math.floor(card.top - (stickyHeight + 2));
+    return clamp(Math.min(maxSafe, Math.max(ideal, minHidePrev)));
+  };
+
+  const candidates: number[] = [];
+  if (fitsTarget(0)) candidates.push(0);
+  for (let i = 0; i <= targetIndex; i++) {
+    const s = alignedTopForCard(i);
+    if (fitsTarget(s) && !hasClippedTop(s)) {
+      candidates.push(s);
+    }
+  }
+
+  if (candidates.length > 0) {
+    let best = candidates[0]!;
+    let bestDist = Math.abs(best - currentScrollTop);
+    for (let i = 1; i < candidates.length; i++) {
+      const c = candidates[i]!;
+      const d = Math.abs(c - currentScrollTop);
+      if (d < bestDist) {
+        best = c;
+        bestDist = d;
+      }
+    }
+    return best;
+  }
+
+  return alignedTopForCard(targetIndex);
+}
+
+/** Scrolls an active non-first chunk card cleanly below the sticky sentence header. */
+function alignChunkIntoView(el: HTMLElement, index: number): void {
+  const scroller = scrollContainerOf(el);
+  if (!scroller || scroller.clientHeight <= 0) {
+    el.scrollIntoView?.({ block: 'nearest', behavior: 'auto' });
+    return;
+  }
+  const elRect = el.getBoundingClientRect();
+  if (elRect.height <= 0) {
+    el.scrollIntoView?.({ block: 'nearest', behavior: 'auto' });
+    return;
+  }
+  const maxScrollTop = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
+  if (maxScrollTop <= 0) return;
+
+  const panel = el.closest<HTMLElement>('.k-breakdown');
+  const list = el.closest<HTMLElement>('.k-chunk-list');
+  const cardEls = list ? Array.from(list.querySelectorAll<HTMLElement>(':scope > .k-chunk-card')) : [el];
+  const scrollerRect = scroller.getBoundingClientRect();
+  const originTop = scrollerRect.top + scroller.clientTop;
+  const currentScrollTop = scroller.scrollTop;
+  const toBounds = (node: HTMLElement): ChunkScrollBounds => {
+    const r = node.getBoundingClientRect();
+    return { top: r.top - originTop + currentScrollTop, bottom: r.bottom - originTop + currentScrollTop };
+  };
+
+  const cards = cardEls.map(toBounds);
+  const resolvedIndex = cardEls.indexOf(el);
+  const targetIndex = resolvedIndex >= 0 ? resolvedIndex : index;
+  const sentenceEl = panel?.querySelector<HTMLElement>(':scope > .k-breakdown__sentence') ?? null;
+  const stickyHeight =
+    sentenceEl && getComputedStyle(sentenceEl).position === 'sticky' ? sentenceEl.getBoundingClientRect().height : 0;
+  const blockEl = panel?.querySelector<HTMLElement>(':scope > .k-breakdown__sentence-block') ?? null;
+  const beforeFirstCard = blockEl && blockEl.getBoundingClientRect().height > 0 ? toBounds(blockEl) : undefined;
+
+  const nextTop = computeAlignedChunkScrollTop({
+    cards,
+    beforeFirstCard,
+    targetIndex,
+    currentScrollTop,
+    viewportHeight: scroller.clientHeight,
+    maxScrollTop,
+    stickyHeight,
+  });
+  if (nextTop !== null && Math.abs(scroller.scrollTop - nextTop) >= 1) {
+    scroller.scrollTop = nextTop;
+  }
+}
+
 function ChunkCardImpl({
   chunk,
   index,
@@ -78,7 +235,7 @@ function ChunkCardImpl({
       if (scroller && scroller.scrollTop > 0) scroller.scrollTop = 0;
       return;
     }
-    ref.current?.scrollIntoView?.({ block: 'nearest', behavior: 'auto' });
+    if (ref.current) alignChunkIntoView(ref.current, index);
   }, [active, index]);
 
   const evolved = chunk.spokenEvolution;

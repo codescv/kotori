@@ -53,7 +53,61 @@ test.describe('@ai-breakdown AI Breakdown', () => {
       await expect(activeChunk).toHaveAttribute('data-chunk-id', targetChunkId ?? '');
       await expect(activeChunk).toHaveAttribute('aria-current', 'true');
       expect(await page.getByTestId('breakdown-sentence').locator('.k-glyph.is-hl').count()).toBeGreaterThan(0);
+
+      // Verify sticky sentence furigana breathing room, crisp bottom divider, and zero clipped chunk cards.
+      const measureStickyLayout = async () =>
+        page.evaluate(() => {
+          const tabs = document.querySelector<HTMLElement>('.k-side-sheet .k-tabs');
+          const body = document.querySelector<HTMLElement>('.k-side-sheet .k-sheet__body');
+          const sentence = document.querySelector<HTMLElement>('[data-testid="breakdown-sentence"]');
+          const rt = sentence?.querySelector<HTMLElement>('rt');
+          const block = document.querySelector<HTMLElement>('.k-breakdown__sentence-block');
+          const cards = Array.from(document.querySelectorAll<HTMLElement>('article.k-chunk-card'));
+          const active = document.querySelector<HTMLElement>('article.k-chunk-card.is-active');
+          if (!tabs || !body || !sentence || !active) return null;
+          const sRect = sentence.getBoundingClientRect();
+          const sStyle = getComputedStyle(sentence);
+          const clippedCards = cards.filter((c) => {
+            const r = c.getBoundingClientRect();
+            return r.top < sRect.bottom - 1 && r.bottom > sRect.bottom + 1;
+          }).length;
+          const blockRect = block?.getBoundingClientRect();
+          const clippedBlock =
+            blockRect !== undefined && blockRect.top < sRect.bottom - 1 && blockRect.bottom > sRect.bottom + 1;
+          return {
+            padTop: parseFloat(sStyle.paddingTop),
+            padBottom: parseFloat(sStyle.paddingBottom),
+            borderBottomWidth: parseFloat(sStyle.borderBottomWidth),
+            rtGapFromTabs: rt ? rt.getBoundingClientRect().top - tabs.getBoundingClientRect().bottom : null,
+            rtGapFromBody: rt ? rt.getBoundingClientRect().top - body.getBoundingClientRect().top : null,
+            activeGapBelowSticky: active.getBoundingClientRect().top - sRect.bottom,
+            clippedCards,
+            clippedBlock,
+          };
+        });
+
+      const lightLayout = await measureStickyLayout();
+      expect(lightLayout).not.toBeNull();
+      expect(lightLayout!.padTop).toBeGreaterThanOrEqual(10);
+      expect(lightLayout!.padBottom).toBeGreaterThanOrEqual(8);
+      expect(lightLayout!.borderBottomWidth).toBeGreaterThanOrEqual(1);
+      expect(lightLayout!.rtGapFromTabs).toBeGreaterThanOrEqual(14);
+      expect(lightLayout!.rtGapFromBody).toBeGreaterThanOrEqual(10);
+      expect(lightLayout!.activeGapBelowSticky).toBeGreaterThanOrEqual(6);
+      expect(lightLayout!.clippedCards).toBe(0);
+      expect(lightLayout!.clippedBlock).toBe(false);
+
       await captureScoutScreenshot(page, '03-ai-breakdown-desktop');
+
+      // Verify identical sticky divider & zero clipping under dark color scheme.
+      await page.emulateMedia({ colorScheme: 'dark' });
+      const darkLayout = await measureStickyLayout();
+      expect(darkLayout).not.toBeNull();
+      expect(darkLayout!.borderBottomWidth).toBeGreaterThanOrEqual(1);
+      expect(darkLayout!.clippedCards).toBe(0);
+      expect(darkLayout!.clippedBlock).toBe(false);
+      await assertNoHorizontalOverflow(page, 'ai-breakdown anime dark');
+      await page.emulateMedia({ colorScheme: 'light' });
 
       // Escape closes breakdown (returns SideSheet to transcript tab)
       await page.keyboard.press('Escape');

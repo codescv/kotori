@@ -1,4 +1,7 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
+import { readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { FollowUpMessage, SentenceExplanation } from '@kotori/core';
@@ -9,9 +12,13 @@ import { partitionVocabByChunk } from '../../lib/explanation';
 import { useSettingsStore } from '../../stores/settings';
 import { glyphAt, resetStores } from '../../test/utils';
 import { AiBreakdownPanel } from './AiBreakdownPanel';
+import { computeAlignedChunkScrollTop } from './ChunkCard';
 import { FollowUpThread, renderLight } from './FollowUpThread';
 import { kanaToRomaji } from './romaji';
 import { deriveSelection } from './useBreakdownSelection';
+
+const breakdownDir = dirname(fileURLToPath(import.meta.url));
+const breakdownCss = readFileSync(resolve(breakdownDir, 'breakdown.css'), 'utf8');
 
 const t = createTranslator('zh-CN');
 const EXPL = explanationFor('食べてんじゃねぇよ！', 'zh-CN');
@@ -447,6 +454,118 @@ describe('AiBreakdownPanel – compaction, notices, shadowing', () => {
       expect(nextCard).not.toBe(firstCard);
       expect(scrolledChunkIds()).not.toContain('c0');
       expect(scroller.scrollTop).toBe(0);
+    });
+
+    it('sticky sentence CSS reserves vertical furigana breathing room, bottom divider, and chunk-list top inset', () => {
+      expect(breakdownCss).toMatch(
+        /\.k-breakdown\s*>\s*\.k-breakdown__sentence\s*\{[^}]*padding:\s*12px\s+0\s+10px;[^}]*border-bottom:\s*1px\s+solid\s+var\(--md-sys-color-outline-variant\);/s,
+      );
+      expect(breakdownCss).toMatch(/\.k-breakdown\s+\.k-chunk-list\s*\{[^}]*padding-top:\s*2px;/s);
+    });
+
+    it('computeAlignedChunkScrollTop prevents half-sliced preceding cards and adapts to sticky header height', () => {
+      // Mirrors 1280x800 desktop SideSheet when c0 collapses and c1 expands (stickyHeight = 73.4).
+      const cards = [
+        { top: 221.4, bottom: 395.6 },
+        { top: 405.6, bottom: 866.4 },
+        { top: 876.4, bottom: 1009.6 },
+      ];
+      const beforeFirstCard = { top: 85.4, bottom: 207.4 };
+
+      // When scrolled at 309 (c0 partially sliced across stickyHeight 73.4), snaps cleanly to c1 (324)
+      // so c0.bottom (395.6 - 324 = 71.6) sits fully above the sticky divider and c1.top (81.6) has breathing room.
+      const snappedFromClip = computeAlignedChunkScrollTop({
+        cards,
+        beforeFirstCard,
+        targetIndex: 1,
+        currentScrollTop: 309,
+        viewportHeight: 731,
+        maxScrollTop: 566,
+        stickyHeight: 73.4,
+      });
+      expect(snappedFromClip).toBe(324);
+      expect(cards[0]!.bottom - snappedFromClip!).toBeLessThanOrEqual(73.4);
+      expect(cards[1]!.top - snappedFromClip!).toBeGreaterThanOrEqual(8);
+
+      // When c0 + c1 both fit cleanly below the sticky divider, keeps c0 fully visible without clipping beforeFirstCard.
+      const compactCards = [
+        { top: 221.4, bottom: 340 },
+        { top: 350, bottom: 620 },
+        { top: 630, bottom: 760 },
+      ];
+      const keepPrev = computeAlignedChunkScrollTop({
+        cards: compactCards,
+        beforeFirstCard,
+        targetIndex: 1,
+        currentScrollTop: 0,
+        viewportHeight: 600,
+        maxScrollTop: 400,
+        stickyHeight: 73.4,
+      });
+      expect(keepPrev).toBe(136);
+      expect(beforeFirstCard.bottom - keepPrev!).toBeLessThanOrEqual(73.4);
+      expect(compactCards[0]!.top - keepPrev!).toBeGreaterThanOrEqual(73.4 + 10);
+
+      // When target fits at scrollTop = 0, preserves scrollTop = 0 (returns null if already at 0).
+      expect(
+        computeAlignedChunkScrollTop({
+          cards: compactCards,
+          beforeFirstCard,
+          targetIndex: 1,
+          currentScrollTop: 0,
+          viewportHeight: 731,
+          maxScrollTop: 400,
+          stickyHeight: 73.4,
+        }),
+      ).toBeNull();
+
+      // Multi-line sticky sentence (stickyHeight = 124) with a card taller than the remaining viewport
+      // aligns the active card's top cleanly below the 124px sticky header.
+      const tallSnapped = computeAlignedChunkScrollTop({
+        cards: [
+          { top: 260, bottom: 420 },
+          { top: 430, bottom: 980 },
+        ],
+        beforeFirstCard: { top: 136, bottom: 246 },
+        targetIndex: 1,
+        currentScrollTop: 0,
+        viewportHeight: 500,
+        maxScrollTop: 600,
+        stickyHeight: 124,
+      });
+      expect(tallSnapped).toBe(297);
+      expect(430 - tallSnapped!).toBeGreaterThanOrEqual(124 + 8);
+      expect(420 - tallSnapped!).toBeLessThanOrEqual(124);
+    });
+
+    it('aligns scroller.scrollTop directly in DOM when real layout metrics are present', () => {
+      const scroller = makeScroller();
+      Object.defineProperty(scroller, 'clientHeight', { configurable: true, value: 731 });
+      Object.defineProperty(scroller, 'scrollHeight', { configurable: true, value: 1297 });
+      Object.defineProperty(scroller, 'clientTop', { configurable: true, value: 0 });
+      scroller.getBoundingClientRect = () => new DOMRect(0, 69, 439, 731);
+
+      render(<Harness explanation={EXPL} initial={0} />, { container: scroller });
+
+      const sentenceEl = screen.getByTestId('breakdown-sentence');
+      sentenceEl.style.position = 'sticky';
+      const blockEl = scroller.querySelector<HTMLElement>('.k-breakdown__sentence-block')!;
+      const c0 = screen.getByTestId('chunk-c0');
+      const c1 = screen.getByTestId('chunk-c1');
+      const c2 = screen.getByTestId('chunk-c2');
+
+      // Simulate scrollTop = 309 where c0 is stranded half-sliced under the 73.4px sticky sentence.
+      scroller.scrollTop = 309;
+      sentenceEl.getBoundingClientRect = () => new DOMRect(0, 69, 391, 73.4);
+      blockEl.getBoundingClientRect = () => new DOMRect(0, 69 + 85.4 - scroller.scrollTop, 391, 122);
+      c0.getBoundingClientRect = () => new DOMRect(0, 69 + 221.4 - scroller.scrollTop, 391, 174.2);
+      c1.getBoundingClientRect = () => new DOMRect(0, 69 + 405.6 - scroller.scrollTop, 391, 460.8);
+      c2.getBoundingClientRect = () => new DOMRect(0, 69 + 876.4 - scroller.scrollTop, 391, 133.2);
+
+      fireEvent.click(c1);
+      expect(c1).toHaveAttribute('aria-current', 'true');
+      expect(scroller.scrollTop).toBe(324);
+      expect(scrolledChunkIds()).not.toContain('c1');
     });
   });
 });

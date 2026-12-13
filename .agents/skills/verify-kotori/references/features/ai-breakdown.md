@@ -32,6 +32,7 @@ watches:
 - Clicking an inactive `ChunkCard` or `chunk-vocab-chip-<id>` updates `focusCharIndex`, expands its full vocab entries, and highlights that chunk's span in the sticky sentence.
 - Same-sentence re-clicks (`useBreakdownStore.open`) mutate only `focusCharIndex` (0 ms, no `ai.explain` network call); new sentences abort any previous in-flight `AbortController`.
 - Opening with chunk #0 (or no focus) anchors scroll container at `scrollTop = 0` so sticky sentence, translation, and first chunk remain immediately visible.
+- Sticky `breakdown-sentence` header reserves vertical breathing room for `<rt>` furigana above a `1px` `outline-variant` bottom divider, and activating any chunk card (`index > 0`) snaps scroll alignment to whole-card boundaries (`computeAlignedChunkScrollTop`) so no preceding card or sentence block is left half-sliced under the sticky edge.
 
 ## Gotchas
 - In `Player` (desktop expanded), closing breakdown via `Escape` switches the `SideSheet` tab back to `transcript` (the `SideSheet` itself stays docked); in `MangaReader` and mobile `BottomSheet`, `Escape` dismisses the breakdown sheet completely.
