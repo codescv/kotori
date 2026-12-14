@@ -32,6 +32,7 @@ watches:
 - Turning to a spread that no longer contains the open breakdown's page auto-closes the breakdown panel.
 - Opening TOC (`toc-toggle`) closes breakdown and guide; selecting `toc-page-<index>` jumps to that page and closes TOC; jumps `>= 3` pages surface `jump-return-btn`.
 - On mobile (`390×844`), `AdaptiveSheet` renders `BottomSheet` (`data-snap="peek"` / `"expanded"`); expanding then collapsing or dismissing must leave body scroll unclamped/un-deadlocked.
+- Page scrubbers (`.k-reader__scrubber-row` in mobile dock, desktop reader, and TOC sheet) display start/end page bounds ordered by reading direction (`total`…`1` for RTL, `1`…`total` for LTR) and paint a `primary` `--k-scrub-pct` track fill from the reading-start edge (`to left` when `.is-rtl`, `to right` otherwise).
 
 ## Gotchas
 - `BottomSheet` ignores scrim click dismissal for `350ms` after opening (`openedAtRef`) to prevent accidental tap-through from mobile touch taps.

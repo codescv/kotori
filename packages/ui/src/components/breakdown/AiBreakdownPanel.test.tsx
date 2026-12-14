@@ -19,6 +19,8 @@ import { deriveSelection } from './useBreakdownSelection';
 
 const breakdownDir = dirname(fileURLToPath(import.meta.url));
 const breakdownCss = readFileSync(resolve(breakdownDir, 'breakdown.css'), 'utf8');
+const typographyCss = readFileSync(resolve(breakdownDir, '../../theme/typography.css'), 'utf8');
+const playerCss = readFileSync(resolve(breakdownDir, '../../features/anime/player/player.css'), 'utf8');
 
 const t = createTranslator('zh-CN');
 const EXPL = explanationFor('食べてんじゃねぇよ！', 'zh-CN');
@@ -494,6 +496,18 @@ describe('AiBreakdownPanel – compaction, notices, shadowing', () => {
         /\.k-breakdown\s*>\s*\.k-breakdown__sentence\s*\{[^}]*padding:\s*12px\s+0\s+10px;[^}]*border-bottom:\s*1px\s+solid\s+var\(--md-sys-color-outline-variant\);/s,
       );
       expect(breakdownCss).toMatch(/\.k-breakdown\s+\.k-chunk-list\s*\{[^}]*padding-top:\s*2px;/s);
+    });
+
+    it('keeps chunk highlight as one unified capsule with horizontal spacing and subtle sub-word underline only', () => {
+      expect(typographyCss).toMatch(/\.k-glyph\.is-hl-start\s*\{[^}]*padding-inline-start:[^;]+;[^}]*margin-inline-start:/s);
+      expect(typographyCss).toMatch(/\.k-glyph\.is-hl-end\s*\{[^}]*padding-inline-end:[^;]+;[^}]*margin-inline-end:/s);
+      expect(typographyCss).toMatch(/\.k-glyph\.is-hl\.is-focus\s*\{[^}]*text-decoration-line:\s*underline;/s);
+      expect(typographyCss).not.toMatch(/\.k-glyph\.is-hl\.is-focus\s*\{[^}]*background:/s);
+      expect(typographyCss).toMatch(/\.k-glyph\.is-focus:not\(\.is-hl\)\s*\{/);
+      expect(typographyCss).toMatch(/\.k-glyph\.is-focus-start:not\(\.is-hl\)\s*\{/);
+      expect(typographyCss).toMatch(/\.k-glyph\.is-focus-end:not\(\.is-hl\)\s*\{/);
+      expect(playerCss).toMatch(/\.k-sub-line\s+\.k-glyph\.is-hl\.is-focus\s*\{[^}]*box-shadow:\s*none;/s);
+      expect(playerCss).toMatch(/\.k-sub-line\s+\.k-glyph\.is-focus:not\(\.is-hl\)\s*\{/);
     });
 
     it('computeAlignedChunkScrollTop prevents half-sliced preceding cards and adapts to sticky header height', () => {

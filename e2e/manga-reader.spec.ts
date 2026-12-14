@@ -79,6 +79,38 @@ test.describe('@manga-reader Manga Reader', () => {
       await expect(firstBlock).not.toHaveClass(/show-outline/);
       await dock.getByTestId('outlines-toggle').tap();
       await expect(firstBlock).toHaveClass(/show-outline/);
+
+      // Idle cache button uses the outlined hollow-ring glyph with transparent background;
+      // RTL scrubber shows 10 (left) -> 1 (right) page bounds and right-to-left --k-scrub-pct fill.
+      const cacheState = await dock.getByTestId('manga-cache-explain-btn').evaluate((el) => ({
+        bg: getComputedStyle(el).backgroundColor,
+        path: el.querySelector('svg.k-icon path')?.getAttribute('d') ?? '',
+      }));
+      expect(cacheState.bg).toBe('rgba(0, 0, 0, 0)');
+      expect(cacheState.path).toContain('m0 18c-4.41 0-8-3.59-8-8');
+
+      const scrubState = await dock.locator('.k-reader__scrubber-row').evaluate((row) => {
+        const bounds = Array.from(row.querySelectorAll<HTMLElement>('.k-reader__scrubber-bound')).map((el) => ({
+          kind: el.dataset['bound'],
+          text: el.textContent?.trim(),
+          x: el.getBoundingClientRect().left,
+        }));
+        const input = row.querySelector<HTMLInputElement>('input.k-reader__scrubber')!;
+        return {
+          dir: (row as HTMLElement).dataset['direction'],
+          isRtl: input.classList.contains('is-rtl'),
+          pct: parseFloat(input.style.getPropertyValue('--k-scrub-pct')),
+          bounds,
+        };
+      });
+      expect(scrubState.dir).toBe('rtl');
+      expect(scrubState.isRtl).toBe(true);
+      expect(scrubState.pct).toBeCloseTo((1 / 9) * 100, 1);
+      expect(scrubState.bounds.map((b) => [b.kind, b.text])).toEqual([
+        ['end', '10'],
+        ['start', '1'],
+      ]);
+      expect(scrubState.bounds[0]!.x).toBeLessThan(scrubState.bounds[1]!.x);
       await captureScoutScreenshot(page, '04-manga-reader-mobile');
 
       // Open TOC BottomSheet -> expand -> verify body scroll works -> dismiss cleanly
@@ -155,6 +187,10 @@ test.describe('@manga-reader Manga Reader', () => {
       const beforeTurn = await indicator.textContent();
       await page.keyboard.press('ArrowLeft');
       await expect(indicator).not.toHaveText(beforeTurn ?? '');
+      const afterTurnPct = await dock
+        .locator('input.k-reader__scrubber')
+        .evaluate((el) => parseFloat((el as HTMLInputElement).style.getPropertyValue('--k-scrub-pct')));
+      expect(afterTurnPct).toBeCloseTo((2 / 9) * 100, 1);
 
       // Immersive toggle F hides dock and shows page HUD
       await page.keyboard.press('f');
@@ -168,6 +204,60 @@ test.describe('@manga-reader Manga Reader', () => {
       errors.assertZeroErrors('manga-reader mobile');
     } finally {
       await context.close();
+    }
+  });
+
+  test('scrubber fill/bounds & outlined cache icon across dark mobile, sidecar, desktop, and LTR switch', async ({
+    browser,
+    baseURL,
+  }) => {
+    for (const cfg of [
+      { preset: 'mobile' as const, theme: 'dark', label: 'manga-reader dark mobile' },
+      { preset: 'sidecar' as const, theme: 'light', label: 'manga-reader light sidecar' },
+      { preset: 'desktop' as const, theme: 'dark', label: 'manga-reader dark desktop' },
+    ]) {
+      const { context, page, errors } = await openPresetPage(
+        browser,
+        cfg.preset,
+        `/?volume=vol-houkago-1&latency=120&theme=${cfg.theme}`,
+        baseURL,
+      );
+      try {
+        const reader = page.getByTestId('manga-reader');
+        await expect(reader).toBeVisible();
+        const row = reader.locator('.k-reader__scrubber-row').first();
+        await expect(row).toBeVisible();
+        await expect(row).toHaveAttribute('data-direction', 'rtl');
+        expect(await row.locator('.k-reader__scrubber-bound').allTextContents()).toEqual(['10', '1']);
+        const pct = await row
+          .locator('input.k-reader__scrubber')
+          .evaluate((el) => parseFloat((el as HTMLInputElement).style.getPropertyValue('--k-scrub-pct')));
+        expect(pct, cfg.label).toBeGreaterThan(0);
+
+        // Cache button switches from transparent idle to tinted active background while running.
+        const cacheBtn = reader.getByTestId('manga-cache-explain-btn');
+        expect(await cacheBtn.evaluate((el) => getComputedStyle(el).backgroundColor), cfg.label).toBe('rgba(0, 0, 0, 0)');
+        if (cfg.preset === 'mobile') {
+          await cacheBtn.tap();
+          await expect(cacheBtn).toHaveClass(/is-active/);
+          const activeBg = await cacheBtn.evaluate((el) => getComputedStyle(el).backgroundColor);
+          expect(activeBg, 'active cache button tint').not.toBe('rgba(0, 0, 0, 0)');
+          await cacheBtn.tap();
+          await expect(cacheBtn).not.toHaveClass(/is-active/);
+
+          // Switch to LTR and confirm bounds + direction invert cleanly.
+          await page.getByRole('button', { name: /Reading mode|阅读模式/ }).tap();
+          await page.getByRole('menuitem', { name: /Single page \(left|单页（左→右）/ }).tap();
+          await expect(row).toHaveAttribute('data-direction', 'ltr');
+          expect(await row.locator('.k-reader__scrubber-bound').allTextContents()).toEqual(['1', '10']);
+          await expect(row.locator('input.k-reader__scrubber')).not.toHaveClass(/is-rtl/);
+        }
+
+        await assertNoHorizontalOverflow(page, cfg.label);
+        errors.assertZeroErrors(cfg.label);
+      } finally {
+        await context.close();
+      }
     }
   });
 });

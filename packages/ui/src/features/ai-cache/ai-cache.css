@@ -77,7 +77,15 @@
   position: relative;
 }
 
-.k-ai-cache-icon.is-active,
+.k-ai-cache-icon.is-active {
+  background: var(--md-sys-color-secondary-container);
+  color: var(--md-sys-color-primary);
+}
+
+.k-ai-cache-icon.is-active .k-circular-progress__track {
+  stroke: color-mix(in srgb, var(--md-sys-color-primary) 22%, transparent);
+}
+
 .k-ai-cache-icon.is-complete {
   color: var(--md-sys-color-primary);
 }

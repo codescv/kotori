@@ -9,6 +9,7 @@ import { aiCacheKey, useAiCacheStore, type AiCacheJob, type AiCachePhase, type A
 
 const aiCacheCss = readFileSync(resolve(import.meta.dirname, './ai-cache.css'), 'utf8');
 const mangaCss = readFileSync(resolve(import.meta.dirname, '../manga/manga.css'), 'utf8');
+const playerCss = readFileSync(resolve(import.meta.dirname, '../anime/player/player.css'), 'utf8');
 const themeStylesCss = readFileSync(resolve(import.meta.dirname, '../../theme/styles.css'), 'utf8');
 
 const title = 'ぼっち・ざ・ろっく！ #1';
@@ -56,7 +57,15 @@ describe('CacheExplainButton variant="icon"', () => {
     renderWithHost(<CacheExplainButton target={target} variant="icon" data-testid="btn" />);
     const btn = screen.getByTestId('btn');
     expect(btn).not.toHaveClass('k-icon-btn--small');
-    expect(btn.querySelector('svg.k-icon')).toHaveAttribute('width', '24');
+    const icon = btn.querySelector('svg.k-icon');
+    expect(icon).toHaveAttribute('width', '24');
+    // Uses outlined (hollow-ring) download_for_offline glyph rather than a solid filled disc.
+    const d = icon?.querySelector('path')?.getAttribute('d') ?? '';
+    expect(d).toContain('m0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8z');
+    // Tonal highlight fill applies only while active (and HUD white-on-scrim skips .is-active).
+    expect(aiCacheCss).toMatch(/\.k-ai-cache-icon\.is-active\s*\{[^}]*background:\s*var\(--md-sys-color-secondary-container\);/s);
+    expect(aiCacheCss).not.toMatch(/\.k-ai-cache-icon\.is-complete\s*\{[^}]*background:/s);
+    expect(playerCss).toMatch(/\.k-hud\s+:is\(\.k-hud__top,\s*\.k-hud__bottom\)\s+\.k-icon-btn[^\n]*:not\(\.is-active\)/);
   });
 
   it('active (explaining): 22px progress ring + percentage badge, aria-pressed, cancel label; click cancels without bubbling', () => {

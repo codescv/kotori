@@ -56,8 +56,20 @@
   line-height: 1.42; padding: 2px 8px; border-radius: 6px;
 }
 .k-sub-overlay__top .k-sub-line { font-size: calc(var(--kotori-subtitle-size) * 0.7); background: rgb(0 0 0 / 0.25); }
-.k-sub-line .k-glyph.is-hl { background: color-mix(in srgb, var(--md-sys-color-primary) 55%, transparent); color: #fff; }
-.k-sub-line .k-glyph.is-focus { background: color-mix(in srgb, var(--md-sys-color-primary) 68%, transparent); box-shadow: inset 0 -3px 0 var(--md-sys-color-primary); }
+.k-sub-line .k-glyph.is-hl {
+  background: color-mix(in srgb, var(--md-sys-color-primary) 52%, transparent);
+  border-color: color-mix(in srgb, var(--md-sys-color-primary) 50%, rgb(255 255 255 / 0.65));
+  color: #fff;
+}
+.k-sub-line .k-glyph.is-hl.is-focus {
+  background: color-mix(in srgb, var(--md-sys-color-primary) 52%, transparent);
+  box-shadow: none;
+  text-decoration-color: rgb(255 255 255 / 0.68);
+}
+.k-sub-line .k-glyph.is-focus:not(.is-hl) {
+  background: color-mix(in srgb, var(--md-sys-color-primary) 64%, transparent);
+  box-shadow: inset 0 -2px 0 color-mix(in srgb, var(--md-sys-color-primary) 70%, #fff);
+}
 .k-sub-line .k-ruby-text.is-clickable .k-glyph:hover { background: rgb(255 255 255 / 0.22); }
 .k-sub-line.is-explaining { background: rgb(0 0 0 / 0.6); }
 /* Video-overlay inline furigana (<ruby>/<rt>): crisp contrast over video, zero clipping. */
@@ -363,7 +375,7 @@
 }
 
 /* White-on-scrim contrast in both dark and light M3 themes (without leaking into popup menus). */
-.k-hud :is(.k-hud__top, .k-hud__bottom) .k-icon-btn:not(.k-menu .k-icon-btn):not(.is-selected):not(.k-icon-btn--filled) {
+.k-hud :is(.k-hud__top, .k-hud__bottom) .k-icon-btn:not(.k-menu .k-icon-btn):not(.is-selected):not(.is-active):not(.k-icon-btn--filled) {
   color: rgb(255 255 255 / 0.92);
 }
 .k-hud :is(.k-hud__top, .k-hud__center, .k-hud__bottom) .k-icon-btn:not(.k-menu .k-icon-btn):disabled {

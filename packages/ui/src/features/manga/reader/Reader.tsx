@@ -11,7 +11,7 @@
  * - Progress is saved (fire-and-forget, debounced) and neighbouring pages are
  *   preloaded (±`settings.manga.preloadPages`).
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import type { MangaGuideBubble, MangaPage, MangaPageGuideResult, MangaReadingMode, MangaVolume } from '@kotori/core';
 import { BreakdownPanel } from '../../../components/breakdown/AiBreakdownPanel';
 import { Button } from '../../../components/m3/Button';
@@ -56,6 +56,9 @@ const MODES: readonly { readonly mode: MangaReadingMode; readonly icon: IconName
 ];
 
 export const isRtl = (mode: MangaReadingMode): boolean => mode === 'spread-rtl' || mode === 'single-rtl';
+
+const scrubPercent = (value: number, max: number): string =>
+  `${max > 0 ? Math.min(100, Math.max(0, (value / max) * 100)) : 0}%`;
 
 const isTyping = (target: EventTarget | null): boolean =>
   target instanceof HTMLElement && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName));
@@ -498,28 +501,37 @@ export function Reader({ volumeId, onExit, onOpenVolume }: ReaderProps) {
             </div>
           );
         })()}
-        <input
-          className={cx('k-reader__scrubber', rtl && 'is-rtl')}
-          type="range"
-          min={0}
-          max={spreads.length - 1}
-          value={spreadIdx}
-          aria-label={t('manga.reader.page', { current: pageLabel, total })}
-          onPointerMove={(e) => {
-            const rect = e.currentTarget.getBoundingClientRect();
-            if (rect.width <= 0) return;
-            const ratio = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width));
-            const norm = rtl ? 1 - ratio : ratio;
-            const idx = Math.round(norm * (spreads.length - 1));
-            setScrubPreviewSpreadIdx(idx);
-          }}
-          onChange={(e) => {
-            const idx = Number(e.currentTarget.value);
-            setScrubPreviewSpreadIdx(idx);
-            const s = spreads[idx];
-            if (s?.pageIndexes[0] !== undefined) jumpToPage(s.pageIndexes[0]);
-          }}
-        />
+        <div className="k-reader__scrubber-row" data-direction={rtl ? 'rtl' : 'ltr'}>
+          <span className="k-reader__scrubber-bound" data-bound={rtl ? 'end' : 'start'} aria-hidden="true">
+            {rtl ? total : 1}
+          </span>
+          <input
+            className={cx('k-reader__scrubber', rtl && 'is-rtl')}
+            type="range"
+            min={0}
+            max={spreads.length - 1}
+            value={spreadIdx}
+            aria-label={t('manga.reader.page', { current: pageLabel, total })}
+            style={{ '--k-scrub-pct': scrubPercent(spreadIdx, spreads.length - 1) } as CSSProperties}
+            onPointerMove={(e) => {
+              const rect = e.currentTarget.getBoundingClientRect();
+              if (rect.width <= 0) return;
+              const ratio = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width));
+              const norm = rtl ? 1 - ratio : ratio;
+              const idx = Math.round(norm * (spreads.length - 1));
+              setScrubPreviewSpreadIdx(idx);
+            }}
+            onChange={(e) => {
+              const idx = Number(e.currentTarget.value);
+              setScrubPreviewSpreadIdx(idx);
+              const s = spreads[idx];
+              if (s?.pageIndexes[0] !== undefined) jumpToPage(s.pageIndexes[0]);
+            }}
+          />
+          <span className="k-reader__scrubber-bound" data-bound={rtl ? 'start' : 'end'} aria-hidden="true">
+            {rtl ? 1 : total}
+          </span>
+        </div>
       </div>
     );
   };
@@ -692,15 +704,24 @@ export function Reader({ volumeId, onExit, onOpenVolume }: ReaderProps) {
                 </Button>
               </div>
               {total > 1 && (
-                <input
-                  className={cx('k-reader__scrubber', rtl && 'is-rtl')}
-                  type="range"
-                  min={0}
-                  max={total - 1}
-                  value={anchor}
-                  aria-label={t('manga.toc.jumpPage')}
-                  onChange={(e) => setAnchor(Number(e.currentTarget.value))}
-                />
+                <div className="k-reader__scrubber-row" data-direction={rtl ? 'rtl' : 'ltr'}>
+                  <span className="k-reader__scrubber-bound" data-bound={rtl ? 'end' : 'start'} aria-hidden="true">
+                    {rtl ? total : 1}
+                  </span>
+                  <input
+                    className={cx('k-reader__scrubber', rtl && 'is-rtl')}
+                    type="range"
+                    min={0}
+                    max={total - 1}
+                    value={anchor}
+                    aria-label={t('manga.toc.jumpPage')}
+                    style={{ '--k-scrub-pct': scrubPercent(anchor, total - 1) } as CSSProperties}
+                    onChange={(e) => setAnchor(Number(e.currentTarget.value))}
+                  />
+                  <span className="k-reader__scrubber-bound" data-bound={rtl ? 'start' : 'end'} aria-hidden="true">
+                    {rtl ? 1 : total}
+                  </span>
+                </div>
               )}
               <div className="k-row">
                 <Chip kind="filter" selected={tocFilter === 'all'} onClick={() => setTocFilter('all')}>

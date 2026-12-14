@@ -54,6 +54,74 @@ test.describe('@ai-breakdown AI Breakdown', () => {
       await expect(activeChunk).toHaveAttribute('aria-current', 'true');
       expect(await page.getByTestId('breakdown-sentence').locator('.k-glyph.is-hl').count()).toBeGreaterThan(0);
 
+      // Verify chunk highlight (てんじゃねぇ) is one continuous capsule with uniform fill, shared border,
+      // outer horizontal spacing, and lightweight underline on the focused sub-word (てん) in both sentence & subtitle.
+      const measureHighlightCapsule = async (selector: string) =>
+        page.locator(selector).first().evaluate((root) => {
+          const hl = Array.from(root.querySelectorAll<HTMLElement>('.k-glyph.is-hl'));
+          if (hl.length < 2) return null;
+          const styles = hl.map((el) => getComputedStyle(el));
+          const bgs = new Set(styles.map((s) => s.backgroundColor));
+          const focusOnly = hl.map((el, i) => ({
+            text: el.textContent ?? '',
+            isFocus: el.classList.contains('is-focus'),
+            isStart: el.classList.contains('is-hl-start'),
+            isEnd: el.classList.contains('is-hl-end'),
+            tl: parseFloat(styles[i]!.borderTopLeftRadius),
+            bl: parseFloat(styles[i]!.borderBottomLeftRadius),
+            tr: parseFloat(styles[i]!.borderTopRightRadius),
+            br: parseFloat(styles[i]!.borderBottomRightRadius),
+            bt: parseFloat(styles[i]!.borderTopWidth),
+            bb: parseFloat(styles[i]!.borderBottomWidth),
+            bLeft: parseFloat(styles[i]!.borderLeftWidth),
+            bRight: parseFloat(styles[i]!.borderRightWidth),
+            ml: parseFloat(styles[i]!.marginLeft),
+            mr: parseFloat(styles[i]!.marginRight),
+            boxShadow: styles[i]!.boxShadow,
+            deco: styles[i]!.textDecorationLine,
+          }));
+          return { text: hl.map((el) => el.textContent).join(''), uniqueBgCount: bgs.size, glyphs: focusOnly };
+        });
+
+      const assertUnifiedCapsule = async (label: string) => {
+        for (const sel of ['[data-testid="breakdown-sentence"]', '[data-testid="overlay-cue"]']) {
+          const cap = await measureHighlightCapsule(sel);
+          expect(cap, `${label} ${sel}`).not.toBeNull();
+          expect(cap!.text, `${label} ${sel}`).toBe('てんじゃねぇ');
+          expect(cap!.uniqueBgCount, `${label} ${sel} background must stay uniform`).toBe(1);
+          for (const g of cap!.glyphs) {
+            expect(g.bt, `${label} ${sel} ${g.text} borderTop`).toBeGreaterThanOrEqual(0.5);
+            expect(g.bb, `${label} ${sel} ${g.text} borderBottom`).toBeGreaterThanOrEqual(0.5);
+            expect(g.boxShadow, `${label} ${sel} ${g.text} no heavy inset bar`).toBe('none');
+            if (g.isStart) {
+              expect(g.tl, `${label} ${sel} start radius`).toBeGreaterThanOrEqual(5);
+              expect(g.bl, `${label} ${sel} start radius`).toBeGreaterThanOrEqual(5);
+              expect(g.bLeft, `${label} ${sel} start borderLeft`).toBeGreaterThanOrEqual(0.5);
+              expect(g.ml, `${label} ${sel} start marginLeft`).toBeGreaterThan(0);
+            } else {
+              expect(g.tl, `${label} ${sel} ${g.text} interior left radius`).toBe(0);
+              expect(g.bl, `${label} ${sel} ${g.text} interior left radius`).toBe(0);
+              expect(g.bLeft, `${label} ${sel} ${g.text} interior borderLeft`).toBe(0);
+            }
+            if (g.isEnd) {
+              expect(g.tr, `${label} ${sel} end radius`).toBeGreaterThanOrEqual(5);
+              expect(g.br, `${label} ${sel} end radius`).toBeGreaterThanOrEqual(5);
+              expect(g.bRight, `${label} ${sel} end borderRight`).toBeGreaterThanOrEqual(0.5);
+              expect(g.mr, `${label} ${sel} end marginRight`).toBeGreaterThan(0);
+            } else {
+              expect(g.tr, `${label} ${sel} ${g.text} interior right radius`).toBe(0);
+              expect(g.br, `${label} ${sel} ${g.text} interior right radius`).toBe(0);
+              expect(g.bRight, `${label} ${sel} ${g.text} interior borderRight`).toBe(0);
+            }
+            if (g.isFocus) {
+              expect(g.deco, `${label} ${sel} ${g.text} focus underline`).toContain('underline');
+            }
+          }
+        }
+      };
+
+      await assertUnifiedCapsule('light');
+
       // Verify sticky sentence furigana breathing room, crisp bottom divider, and zero clipped chunk cards.
       const measureStickyLayout = async () =>
         page.evaluate(() => {
@@ -131,13 +199,14 @@ test.describe('@ai-breakdown AI Breakdown', () => {
 
       await captureScoutScreenshot(page, '03-ai-breakdown-desktop');
 
-      // Verify identical sticky divider & zero clipping under dark color scheme.
+      // Verify identical sticky divider, unified highlight capsule & zero clipping under dark color scheme.
       await page.emulateMedia({ colorScheme: 'dark' });
       const darkLayout = await measureStickyLayout();
       expect(darkLayout).not.toBeNull();
       expect(darkLayout!.borderBottomWidth).toBeGreaterThanOrEqual(1);
       expect(darkLayout!.clippedCards).toBe(0);
       expect(darkLayout!.clippedBlock).toBe(false);
+      await assertUnifiedCapsule('dark');
       await assertNoHorizontalOverflow(page, 'ai-breakdown anime dark');
       await page.emulateMedia({ colorScheme: 'light' });
 

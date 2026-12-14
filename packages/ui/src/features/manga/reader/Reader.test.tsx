@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { HostProvider } from '../../../host/HostContext';
@@ -9,6 +11,7 @@ import { setAiCacheDeps, useAiCacheStore } from '../../ai-cache/useAiCacheStore'
 import { Reader } from './Reader';
 
 const VOL = 'vol-houkago-1';
+const mangaCss = readFileSync(resolve(import.meta.dirname, '../manga.css'), 'utf8');
 
 function setup(host: MockPlatformHost = createMockPlatformHost({ latencyMs: 0 }), volumeId = VOL) {
   render(
@@ -736,6 +739,43 @@ describe('Reader — mobile one-hand dock, edge-page-peek, non-modal bubble swit
         expect(dock.querySelector(`[data-testid="${id}"]`)).toBeTruthy();
       }
       expect(screen.getByTestId('page-indicator')).toHaveTextContent('第 2 / 10 页');
+
+      // Mobile RTL scrubber shows 10 (left) -> 1 (right) bounds and updates --k-scrub-pct as pages turn.
+      const row = dock.querySelector<HTMLElement>('.k-reader__scrubber-row')!;
+      expect(row.dataset['direction']).toBe('rtl');
+      const bounds = [...row.querySelectorAll('.k-reader__scrubber-bound')].map((el) => [
+        el.getAttribute('data-bound'),
+        el.textContent,
+      ]);
+      expect(bounds).toEqual([
+        ['end', '10'],
+        ['start', '1'],
+      ]);
+      const input = dock.querySelector<HTMLInputElement>('.k-reader__scrubber')!;
+      expect(input).toHaveClass('is-rtl');
+      expect(parseFloat(input.style.getPropertyValue('--k-scrub-pct'))).toBeCloseTo((1 / 9) * 100, 3);
+
+      key('ArrowLeft');
+      expect(parseFloat(input.style.getPropertyValue('--k-scrub-pct'))).toBeCloseTo((2 / 9) * 100, 3);
+
+      // TOC sheet scrubber mirrors bounds and --k-scrub-pct.
+      fireEvent.click(screen.getByTestId('toc-toggle'));
+      const tocSheet = await screen.findByTestId('manga-toc-sheet');
+      const tocRow = tocSheet.querySelector<HTMLElement>('.k-reader__scrubber-row')!;
+      expect(tocRow.dataset['direction']).toBe('rtl');
+      expect([...tocRow.querySelectorAll('.k-reader__scrubber-bound')].map((el) => el.textContent)).toEqual(['10', '1']);
+      const tocInput = tocRow.querySelector<HTMLInputElement>('.k-reader__scrubber')!;
+      expect(parseFloat(tocInput.style.getPropertyValue('--k-scrub-pct'))).toBeCloseTo((2 / 9) * 100, 3);
+      fireEvent.click(screen.getByTestId('toc-toggle'));
+
+      // Switching to single-ltr flips bounds to 1 -> 10 and drops .is-rtl.
+      fireEvent.click(screen.getByRole('button', { name: '阅读模式' }));
+      fireEvent.click(screen.getByRole('menuitem', { name: /单页（左→右）/ }));
+      await waitFor(() => expect(row.dataset['direction']).toBe('ltr'));
+      expect([...row.querySelectorAll('.k-reader__scrubber-bound')].map((el) => el.textContent)).toEqual(['1', '10']);
+      expect(input).not.toHaveClass('is-rtl');
+      expect(mangaCss).toMatch(/\.k-reader__scrubber\.is-rtl::-webkit-slider-runnable-track\s*\{[^}]*linear-gradient\(to left,\s*var\(--md-sys-color-primary\)\s+var\(--k-scrub-pct/s);
+      expect(mangaCss).toMatch(/\.k-reader__scrubber::-webkit-slider-runnable-track\s*\{[^}]*linear-gradient\(to right,\s*var\(--md-sys-color-primary\)\s+var\(--k-scrub-pct/s);
     } finally {
       window.matchMedia = origMatchMedia;
     }
