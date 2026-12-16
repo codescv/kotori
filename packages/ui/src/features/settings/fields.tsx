@@ -6,6 +6,7 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import type { SettingsPatch } from '@kotori/core';
 import { Icon, type IconName } from '../../components/m3/Icon';
+import { useImeCompositionGuard } from '../../components/m3/ime';
 import { TextField } from '../../components/m3/TextField';
 import { useHost } from '../../host/HostContext';
 import { useT } from '../../i18n';
@@ -72,6 +73,7 @@ interface CommitTextFieldProps {
 /** Text field with local draft state; commits when blurred or on Enter. */
 export function CommitTextField({ label, value, onCommit, type = 'text', supportingText, validate }: CommitTextFieldProps) {
   const [draft, setDraft] = useState(value);
+  const ime = useImeCompositionGuard();
   useEffect(() => setDraft(value), [value]);
   const error = validate?.(draft);
   const commit = (): void => {
@@ -83,8 +85,14 @@ export function CommitTextField({ label, value, onCommit, type = 'text', support
       value={draft}
       type={type}
       onValueChange={setDraft}
-      onBlur={commit}
+      onCompositionStart={ime.onCompositionStart}
+      onCompositionEnd={ime.onCompositionEnd}
+      onBlur={() => {
+        ime.resetComposition();
+        commit();
+      }}
       onKeyDown={(e) => {
+        if (ime.isComposing(e)) return;
         if (e.key === 'Enter') commit();
       }}
       supportingText={supportingText}
@@ -109,6 +117,7 @@ interface NumberFieldProps {
 export function NumberField({ label, value, onCommit, min, max, step = 1, optional, supportingText }: NumberFieldProps) {
   const t = useT();
   const [draft, setDraft] = useState(value === undefined ? '' : String(value));
+  const ime = useImeCompositionGuard();
   useEffect(() => setDraft(value === undefined ? '' : String(value)), [value]);
   const parsed = draft.trim() === '' ? undefined : Number(draft);
   const invalid =
@@ -127,8 +136,14 @@ export function NumberField({ label, value, onCommit, min, max, step = 1, option
       max={max}
       step={step}
       onValueChange={setDraft}
-      onBlur={commit}
+      onCompositionStart={ime.onCompositionStart}
+      onCompositionEnd={ime.onCompositionEnd}
+      onBlur={() => {
+        ime.resetComposition();
+        commit();
+      }}
       onKeyDown={(e) => {
+        if (ime.isComposing(e)) return;
         if (e.key === 'Enter') commit();
       }}
       supportingText={supportingText}

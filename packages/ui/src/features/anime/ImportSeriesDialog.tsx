@@ -5,6 +5,7 @@ import { PathBrowser } from '../../components/PathBrowser';
 import { Button } from '../../components/m3/Button';
 import { cx } from '../../components/m3/cx';
 import { Dialog } from '../../components/m3/Dialog';
+import { Icon } from '../../components/m3/Icon';
 import { LinearProgress } from '../../components/m3/Progress';
 import { TextField } from '../../components/m3/TextField';
 import { useHost } from '../../host/HostContext';
@@ -114,7 +115,9 @@ export function ImportSeriesDialog({ open, onClose }: { readonly open: boolean; 
               data-testid="import-anilist-none"
               onClick={() => setSelectedMedia(undefined)}
             >
-              <div className="k-anilist-candidate__thumb k-anilist-candidate__thumb--none">📁</div>
+              <div className="k-anilist-candidate__thumb k-anilist-candidate__thumb--none">
+                <Icon name="folder" size={20} />
+              </div>
               <div className="k-anilist-candidate__body">
                 <span className="k-title-small">{t('anime.import.noAnilistTitle')}</span>
                 <span className="k-body-small k-muted">{t('anime.import.noAnilistHint')}</span>
@@ -144,7 +147,9 @@ export function ImportSeriesDialog({ open, onClose }: { readonly open: boolean; 
                   {c.coverUrl ? (
                     <img className="k-anilist-candidate__thumb" src={c.coverUrl} alt="" loading="lazy" />
                   ) : (
-                    <div className="k-anilist-candidate__thumb k-anilist-candidate__thumb--none">🎬</div>
+                    <div className="k-anilist-candidate__thumb k-anilist-candidate__thumb--none">
+                      <Icon name="movie" size={20} />
+                    </div>
                   )}
                   <div className="k-anilist-candidate__body">
                     <span className="k-title-small" lang="ja">

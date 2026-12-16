@@ -17,6 +17,7 @@ import type { Translate } from '../../i18n';
 import { speakJapanese } from '../../lib/tts';
 import { useDictStore } from '../../stores/dict';
 import { cx } from '../m3/cx';
+import { Icon } from '../m3/Icon';
 import { DictSenses } from './DictSenses';
 import { FreqBadge, formatRank, pickFrequencies, PitchAccentBadge } from './PitchAccentBadge';
 import { RubyText, tileSegments } from './RubyText';
@@ -181,7 +182,10 @@ function UncertainCandidates({ candidates, t }: { readonly candidates: readonly 
           setOpen((v) => !v);
         }}
       >
-        <span className="k-dict-candidates__label">{t('dict.candidates', { count: candidates.length })}：</span>
+        <span className="k-dict-candidates__label">
+          <Icon name="menuBook" size={14} className="k-dict-candidates__icon" />
+          <span>{t('dict.candidates', { count: candidates.length })}：</span>
+        </span>
         {candidates.map((c, i) => (
           <span key={`${c.expression}-${i}`}>
             {i > 0 && <span className="k-dict-candidates__sep"> · </span>}
@@ -205,6 +209,7 @@ function UncertainCandidates({ candidates, t }: { readonly candidates: readonly 
                   type="button"
                   className="k-vocab__tts"
                   title={t('dict.tts')}
+                  aria-label={t('dict.tts')}
                   data-testid={`vocab-candidate-tts-${i}`}
                   onPointerDown={stop}
                   onTouchStart={stop}
@@ -213,7 +218,7 @@ function UncertainCandidates({ candidates, t }: { readonly candidates: readonly 
                     speakJapanese(c.reading || c.expression);
                   }}
                 >
-                  🔊
+                  <Icon name="volumeUp" size={16} />
                 </button>
                 <PitchAccentBadge pitches={c.pitches} testId="candidate-pitch-badge" />
                 {pickFrequencies(c.frequencies, false).map((f) => (
@@ -280,6 +285,7 @@ export function VocabItem({
           type="button"
           className={cx('k-vocab__tts', compact && 'k-chunk-card__tts')}
           title={t('dict.tts')}
+          aria-label={t('dict.tts')}
           data-testid={`${prefix}-tts-${v.id}`}
           onPointerDown={stop}
           onTouchStart={stop}
@@ -288,7 +294,7 @@ export function VocabItem({
             speakJapanese(vocabSpeechText(v, e));
           }}
         >
-          🔊
+          <Icon name="volumeUp" size={16} />
         </button>
         {pitches.length > 0 && <PitchAccentBadge pitches={pitches} />}
         {!compact && <span className={cx('k-pos', `k-pos--${v.partOfSpeech}`)}>{t(`pos.${v.partOfSpeech}`)}</span>}
@@ -319,7 +325,10 @@ export function VocabItem({
       ) : enriched ? (
         <>
           <div className="k-vocab__meaning k-vocab__ctx" data-testid={`vocab-meaning-${v.id}`}>
-            <span className="k-vocab__label">{t('dict.contextMeaning')}：</span>
+            <span className="k-vocab__label">
+              <Icon name="target" size={14} className="k-vocab__label-icon" />
+              <span>{t('dict.contextMeaning')}：</span>
+            </span>
             {v.surface !== v.lemma && (
               <span className="k-vocab__surface" lang="ja">
                 {v.surface} ←{' '}
@@ -334,7 +343,10 @@ export function VocabItem({
           </div>
           {v.notes && (
             <div className="k-vocab__notes">
-              <span className="k-vocab__label">{t('dict.nuance')}：</span>
+              <span className="k-vocab__label">
+                <Icon name="lightbulb" size={14} className="k-vocab__label-icon" />
+                <span>{t('dict.nuance')}：</span>
+              </span>
               {v.notes}
             </div>
           )}

@@ -121,4 +121,43 @@ describe('Dialog', () => {
     fireEvent.click(screen.getByTestId('reopen'));
     expect(document.activeElement).toBe(screen.getByTestId('email'));
   });
+
+  it('ignores Escape while IME composition is active and closes once composition ends', () => {
+    const onClosed = vi.fn();
+    render(<TypingDialog onClosed={onClosed} />);
+    const title = screen.getByTestId('title');
+    act(() => title.focus());
+    typeInto(title, 'ことり');
+
+    // 1. Native `isComposing: true` on Escape must not dismiss the dialog.
+    const composingEsc = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true, isComposing: true });
+    act(() => {
+      title.dispatchEvent(composingEsc);
+    });
+    expect(onClosed).not.toHaveBeenCalled();
+    expect(screen.getByTestId('typing-dialog')).toBeInTheDocument();
+    expect(title).toHaveValue('ことり');
+
+    // 2. Legacy WebKit/Safari `keyCode: 229` marker must not dismiss the dialog.
+    const webkitEsc = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+    Object.defineProperty(webkitEsc, 'keyCode', { value: 229 });
+    act(() => {
+      title.dispatchEvent(webkitEsc);
+    });
+    expect(onClosed).not.toHaveBeenCalled();
+    expect(screen.getByTestId('typing-dialog')).toBeInTheDocument();
+
+    // 3. Window compositionstart..compositionend bracket ignores Escape even if `isComposing` is unset.
+    fireEvent.compositionStart(title);
+    fireEvent.keyDown(title, { key: 'Escape' });
+    expect(onClosed).not.toHaveBeenCalled();
+    expect(screen.getByTestId('typing-dialog')).toBeInTheDocument();
+
+    // 4. Once composition ends, a plain Escape dismisses the dialog with the unsaved draft intact.
+    fireEvent.compositionEnd(title);
+    fireEvent.keyDown(title, { key: 'Escape' });
+    expect(onClosed).toHaveBeenCalledTimes(1);
+    expect(onClosed).toHaveBeenLastCalledWith('|ことり|');
+    expect(screen.queryByTestId('typing-dialog')).toBeNull();
+  });
 });

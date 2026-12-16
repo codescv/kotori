@@ -208,7 +208,9 @@ export function SeriesDetail({ seriesId }: { readonly seriesId: string }) {
           {coverUrl ? (
             <img className="k-series-hero__cover" src={coverUrl} alt="" />
           ) : (
-            <div className="k-series-hero__cover k-series-card__cover--placeholder">🎬</div>
+            <div className="k-series-hero__cover k-series-card__cover--placeholder">
+              <Icon name="movie" size={40} />
+            </div>
           )}
           <div className="k-series-hero__text">
             <h1 className="k-headline-small" lang="ja">

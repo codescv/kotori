@@ -26,13 +26,14 @@ watches:
 
 ## Shortcuts & Gestures
 - Horizontal swipes on `<main>` switch top-level tabs (`anime` ↔ `manga` ↔ `downloads` ↔ `settings`), disabled inside `Player` and `MangaReader`.
-- `Escape` closes open dialogs (`PersonaDialog`, `dict-manage-dialog`, `agent-feedback-dialog`).
+- `Escape` closes open dialogs (`PersonaDialog`, `dict-manage-dialog`, `agent-feedback-dialog`, `edit-series-dialog`) unless an IME composition session is active (`isComposing` / `keyCode === 229` / `compositionstart..compositionend`).
 - `window.__kotoriHandleBack()` / browser `popstate` unwinds LIFO: PersonaDialog → active `useBackInterceptor` → fullscreen → breakdown → nested sub-views (`player`→`series`→`library`, `reader`→`library`) → route history stack → root tab (`anime`).
 
 ## Observable Invariants
 - Switching tabs updates `main[data-tab]` and sets `aria-current="page"` on the active nav button; at rest, only the active tab is mounted and no ancestor carries CSS `transform`.
 - Clicking `brand-persona-trigger` opens `PersonaDialog` with preset avatar radio buttons; saving persists persona via `host.settings.update` and closes cleanly.
 - `window.__kotoriHandleBack()` (or browser Back) returns from `settings` → previous tab cleanly without exiting or throwing.
+- `Dialog`, `BottomSheet`, `Menu`, `Tooltip`, `EditSeriesDialog`, and `CommitTextField` / `NumberField` ignore `Escape` / `Enter` during active IME composition so canceling/committing candidates never dismisses dialogs or triggers premature search/commit.
 - Layout adapts cleanly across `desktop` (`1280×800`: `.k-shell--expanded`, `.k-nav-rail`), `mobile` (`390×844`: `.k-shell--compact`, `.k-nav-bar`), and `sidecar` (`480×800`: `.k-shell--compact`, `.k-nav-bar`) with zero horizontal overflow.
 
 ## Gotchas

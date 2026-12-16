@@ -19,9 +19,10 @@ import { Chip } from '../../../components/m3/Chip';
 import { CircularProgress } from '../../../components/m3/Progress';
 import { cx } from '../../../components/m3/cx';
 import { IconButton } from '../../../components/m3/IconButton';
+import { isImeComposingEvent } from '../../../components/m3/ime';
 import { Menu } from '../../../components/m3/Menu';
 import { AdaptiveSheet } from '../../../components/m3/Sheet';
-import type { IconName } from '../../../components/m3/Icon';
+import { Icon, type IconName } from '../../../components/m3/Icon';
 import { useIsExpanded, useIsMobilePortrait } from '../../../hooks/useMediaQuery';
 import { useHost } from '../../../host/HostContext';
 import { useT } from '../../../i18n';
@@ -234,7 +235,7 @@ export function Reader({ volumeId, onExit, onOpenVolume }: ReaderProps) {
   // never sees stale spreads while passive effects are still pending.
   const keyHandler = useRef<(e: KeyboardEvent) => void>(() => {});
   keyHandler.current = (e: KeyboardEvent): void => {
-    if (e.defaultPrevented || isTyping(e.target) || e.altKey || e.ctrlKey || e.metaKey) return;
+    if (e.defaultPrevented || isImeComposingEvent(e) || isTyping(e.target) || e.altKey || e.ctrlKey || e.metaKey) return;
     if (mode === 'webtoon') return;
     let handled = true;
     switch (e.key) {
@@ -622,7 +623,8 @@ export function Reader({ volumeId, onExit, onOpenVolume }: ReaderProps) {
                     setAnchor(target);
                   }}
                 >
-                  {t('manga.reader.jumpBack', { page: jumpBackPage + 1 })}
+                  <Icon name="undo" size={15} />
+                  <span>{t('manga.reader.jumpBack', { page: jumpBackPage + 1 })}</span>
                 </button>
               )}
               {isLastSpread && nextVolume && onOpenVolume && (
@@ -761,7 +763,12 @@ export function Reader({ volumeId, onExit, onOpenVolume }: ReaderProps) {
                     <div className="k-toc__item-body">
                       <div className="k-row">
                         <span className="k-title-small">{t('manga.reader.pageNumber', { page: p.index + 1 })}</span>
-                        {p.blocks.length > 0 && <span className="k-tag">{t('manga.toc.dialogueCount', { count: p.blocks.length })}</span>}
+                        {p.blocks.length > 0 && (
+                          <span className="k-tag">
+                            <Icon name="chatBubble" size={12} />
+                            <span>{t('manga.toc.dialogueCount', { count: p.blocks.length })}</span>
+                          </span>
+                        )}
                         {isCurrent && <span className="k-tag k-tag--tone">{t('manga.toc.currentPage')}</span>}
                       </div>
                       <span className="k-toc__preview" lang={firstLine ? 'ja' : undefined}>

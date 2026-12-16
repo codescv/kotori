@@ -9,6 +9,7 @@ import type { MangaGuideBubble, MangaPage, MangaPageGuideResult } from '@kotori/
 import { AdaptiveSheet } from '../../../components/m3/Sheet';
 import { Button } from '../../../components/m3/Button';
 import { cx } from '../../../components/m3/cx';
+import { Icon } from '../../../components/m3/Icon';
 import { LinearProgress } from '../../../components/m3/Progress';
 import { useHost } from '../../../host/HostContext';
 import { useT } from '../../../i18n';
@@ -61,7 +62,16 @@ export function PageGuideSheet({ open, onClose, volumeId, pages, results, onResu
   }, [open, missing, volumeId, host, targetLanguage, nonce]);
 
   return (
-    <AdaptiveSheet open={open} onClose={onClose} title={t('manga.guide.title')}>
+    <AdaptiveSheet
+      open={open}
+      onClose={onClose}
+      title={
+        <span className="k-guide__sheet-title">
+          <Icon name="sparkle" size={18} />
+          <span>{t('manga.guide.title')}</span>
+        </span>
+      }
+    >
       <div className="k-guide" data-testid="page-guide">
         {pages.map((page) => {
           const res = results.get(page.index);
@@ -101,7 +111,12 @@ export function PageGuideSheet({ open, onClose, volumeId, pages, results, onResu
                             </span>
                             {b.speaker && <span className="k-muted k-label-medium">{t('manga.guide.speaker', { name: b.speaker })}</span>}
                             <span className="k-guide__translation">{b.translation}</span>
-                            {b.note && <span className="k-guide__note">💡 {b.note}</span>}
+                            {b.note && (
+                              <span className="k-guide__note">
+                                <Icon name="lightbulb" size={14} className="k-guide__note-icon" />
+                                <span>{b.note}</span>
+                              </span>
+                            )}
                           </span>
                         </button>
                       </li>

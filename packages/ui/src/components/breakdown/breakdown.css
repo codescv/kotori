@@ -172,6 +172,9 @@
 .k-md-list > li { margin: 1px 0; }
 .k-md-list code, .k-md-line strong code { font-weight: inherit; }
 .k-md-heading { margin-top: 2px; }
+.k-msg--error { display: flex; align-items: flex-start; gap: 6px; color: var(--md-sys-color-error); }
+.k-msg__err-icon { flex-shrink: 0; margin-top: 2px; }
+.k-msg__body { min-width: 0; }
 
 /* Furigana display modes (settings.anime.furiganaMode). */
 .k-ruby-text.is-ruby-tap .k-ruby rt {
@@ -199,7 +202,8 @@
   display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0;
   position: relative; z-index: 2; touch-action: manipulation;
 }
-.k-vocab__label { font: var(--md-sys-typescale-label-medium); font-weight: 600; color: var(--md-sys-color-on-surface-variant); }
+.k-vocab__label { display: inline-flex; align-items: center; gap: 4px; vertical-align: middle; font: var(--md-sys-typescale-label-medium); font-weight: 600; color: var(--md-sys-color-on-surface-variant); }
+.k-vocab__label-icon { flex-shrink: 0; }
 .k-vocab.is-linked .k-vocab__label { color: inherit; opacity: 0.85; }
 .k-vocab__ctx { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 2px; }
 .k-vocab__conj-chip {
@@ -228,7 +232,7 @@
 .k-freq.is-kana { border-style: dashed; }
 
 .k-dict-senses { margin-top: 4px; display: flex; flex-direction: column; gap: 2px; font: var(--md-sys-typescale-body-small); }
-.k-dict-senses__label { font: var(--md-sys-typescale-label-medium); font-weight: 600; color: var(--md-sys-color-on-surface-variant); }
+.k-dict-senses__label { display: inline-flex; align-items: center; gap: 4px; font: var(--md-sys-typescale-label-medium); font-weight: 600; color: var(--md-sys-color-on-surface-variant); }
 .k-dict-group__head { display: flex; flex-wrap: wrap; gap: 6px; align-items: baseline; }
 .k-dict-group__hw { font-weight: 600; }
 .k-dict-group__src { font: var(--md-sys-typescale-label-small); color: var(--md-sys-color-on-surface-variant); opacity: 0.85; }
@@ -245,7 +249,8 @@
 .k-vocab.is-linked .k-dict-senses__more, .k-vocab.is-linked .k-dict-candidates__toggle { color: inherit; }
 .k-dict-candidates { margin-top: 4px; display: flex; flex-direction: column; gap: 6px; }
 .k-dict-candidates__toggle { color: var(--md-sys-color-on-surface-variant); line-height: 1.6; }
-.k-dict-candidates__label { font-weight: 600; }
+.k-dict-candidates__label { display: inline-flex; align-items: center; gap: 4px; vertical-align: middle; font-weight: 600; }
+.k-dict-candidates__icon { flex-shrink: 0; }
 .k-dict-cand-chip { color: var(--md-sys-color-on-surface); }
 .k-dict-candidates__list { display: flex; flex-direction: column; gap: 6px; }
 .k-dict-candidate {

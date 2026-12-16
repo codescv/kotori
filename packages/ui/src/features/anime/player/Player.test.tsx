@@ -667,7 +667,9 @@ describe('Player · TranscriptPanel · SubtitleOverlay', () => {
 
         expect(play).toHaveBeenCalledTimes(1);
         expect(pause).not.toHaveBeenCalled();
-        expect(screen.getByTestId('gesture-cue-toast')).toHaveTextContent('▶');
+        const playToast = screen.getByTestId('gesture-cue-toast');
+        expect(playToast).toHaveAttribute('data-gesture', 'play');
+        expect(playToast.querySelector('svg.k-icon')).not.toBeNull();
         expect(within(hud).getByRole('button', { name: '暂停', hidden: true })).toBeInTheDocument();
         expect(screen.getByTestId('player')).toHaveClass('k-player--immersive');
         expect(hud).toHaveAttribute('data-visible', 'false');
@@ -677,7 +679,9 @@ describe('Player · TranscriptPanel · SubtitleOverlay', () => {
         fireEvent.doubleClick(stage, { detail: 2, clientX: 400, clientY: 180 });
         expect(pause).toHaveBeenCalledTimes(1);
         expect(within(hud).getByRole('button', { name: '播放', hidden: true })).toBeInTheDocument();
-        expect(screen.getByTestId('gesture-cue-toast')).toHaveTextContent('⏸');
+        const pauseToast = screen.getByTestId('gesture-cue-toast');
+        expect(pauseToast).toHaveAttribute('data-gesture', 'pause');
+        expect(pauseToast.querySelector('svg.k-icon')).not.toBeNull();
         expect(hud).toHaveAttribute('data-visible', 'false');
       } finally {
         play.mockRestore();

@@ -35,13 +35,24 @@ test.describe('@manga-reader Manga Reader', () => {
       await expect(indicator).toHaveText(initialPageText ?? '');
       expect(nextPageText).not.toEqual(initialPageText);
 
-      // TOC sheet open and jump to page 5 (index 4)
+      // TOC sheet open, verify monochrome SVG icons (zero color emojis), and jump to page 5 (index 4)
       await page.getByTestId('toc-toggle').click();
       const tocSheet = page.getByTestId('manga-toc-sheet');
       await expect(tocSheet).toBeVisible();
+      const tocAudit = await tocSheet.evaluate((el) => ({
+        emojis: (el.textContent ?? '').match(/[\p{Extended_Pictographic}]/gu) ?? [],
+        dialogueTagIcons: el.querySelectorAll('.k-toc__item .k-tag svg.k-icon').length,
+      }));
+      expect(tocAudit.emojis, 'manga TOC sheet must not render color emojis').toEqual([]);
+      expect(tocAudit.dialogueTagIcons).toBeGreaterThan(0);
       await page.getByTestId('toc-page-4').click();
       await expect(tocSheet).toHaveCount(0);
       await expect(indicator).toContainText('5');
+      const jumpBack = page.getByTestId('jump-return-btn');
+      if ((await jumpBack.count()) > 0) {
+        expect(await jumpBack.locator('svg.k-icon').count()).toBe(1);
+        expect((await jumpBack.textContent()) ?? '').not.toMatch(/[\p{Extended_Pictographic}]/u);
+      }
 
       // Immersive toggle via F and exit via Escape
       await page.keyboard.press('f');

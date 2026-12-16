@@ -11,7 +11,7 @@ watches:
 ## User-Facing Cues
 - Library shows volume cover cards with OCR / raw badges (`vol-houkago-1` `.mokuro` 10 pages, `vol-hoshikuzu-raw-1` raw 6 pages in mock) and optional series filter chips (`manga-series-chips`).
 - Reader supports 5 modes (`spread-rtl`, `spread-ltr`, `single-rtl`, `single-ltr`, `webtoon`); portrait / compact viewports default `spread-*` to `single-*` and move TOC + tools into `reader-bottom-dock`.
-- `.mokuro` pages render clickable vertical speech bubbles (`BlockOverlay`); raw pages highlight the crop-to-explain `BubbleSelectTool`; ✨ Page Guide opens `PageGuideSheet`.
+- `.mokuro` pages render clickable vertical speech bubbles (`BlockOverlay`); raw pages highlight the crop-to-explain `BubbleSelectTool`; Page Guide (`sparkle` icon) opens `PageGuideSheet`.
 
 ## Selectors (`data-testid`)
 - Library: `data-testid="volume-<id>"`, `data-testid="manga-series-chips"`, `data-testid="volume-cache-explain-<id>"`.
@@ -33,6 +33,7 @@ watches:
 - Opening TOC (`toc-toggle`) closes breakdown and guide; selecting `toc-page-<index>` jumps to that page and closes TOC; jumps `>= 3` pages surface `jump-return-btn`.
 - On mobile (`390×844`), `AdaptiveSheet` renders `BottomSheet` (`data-snap="peek"` / `"expanded"`); expanding then collapsing or dismissing must leave body scroll unclamped/un-deadlocked.
 - Page scrubbers (`.k-reader__scrubber-row` in mobile dock, desktop reader, and TOC sheet) display start/end page bounds ordered by reading direction (`total`…`1` for RTL, `1`…`total` for LTR) and paint a `primary` `--k-scrub-pct` track fill from the reading-start edge (`to left` when `.is-rtl`, `to right` otherwise).
+- TOC dialogue count badges, jump-return pill, series filter chips, Page Guide notes, and no-cover placeholders render monochrome flat SVG icons (`<Icon />`) with zero color emojis.
 
 ## Gotchas
 - `BottomSheet` ignores scrim click dismissal for `350ms` after opening (`openedAtRef`) to prevent accidental tap-through from mobile touch taps.

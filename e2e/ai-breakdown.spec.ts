@@ -197,6 +197,30 @@ test.describe('@ai-breakdown AI Breakdown', () => {
       expect(spokenLayout.badgeInside).toBe(true);
       expect(spokenLayout.badgeAboveValue).toBe(true);
 
+      // Monochrome flat SVG icon consistency across audio pills, chunk cards, and vocab TTS (zero color emojis).
+      const iconAudit = await panel.evaluate((root) => {
+        const text = root.textContent ?? '';
+        const emojiMatches = text.match(/[\p{Extended_Pictographic}]/gu) ?? [];
+        return {
+          emojiMatches,
+          replaySvg: root.querySelector('[data-testid="breakdown-replay-audio"] svg.k-icon') !== null,
+          slowSvg: root.querySelector('[data-testid="breakdown-slow-audio"] svg.k-icon') !== null,
+          textbookSvg: root.querySelector('.k-chunk-card__textbook svg.k-icon') !== null,
+          spokenSvg: root.querySelector('.k-chunk-card__spoken svg.k-icon') !== null,
+          grammarSvg: root.querySelector('.k-chunk-card__evo-tag--grammar svg.k-icon') !== null,
+          nuanceSvg: root.querySelector('.k-chunk-card__nuance svg.k-icon') !== null,
+          vocabTtsSvg: root.querySelector('.k-vocab__tts svg.k-icon') !== null,
+        };
+      });
+      expect(iconAudit.emojiMatches, 'ai-breakdown panel must not render color emojis').toEqual([]);
+      expect(iconAudit.replaySvg).toBe(true);
+      expect(iconAudit.slowSvg).toBe(true);
+      expect(iconAudit.textbookSvg).toBe(true);
+      expect(iconAudit.spokenSvg).toBe(true);
+      expect(iconAudit.grammarSvg).toBe(true);
+      expect(iconAudit.nuanceSvg).toBe(true);
+      expect(iconAudit.vocabTtsSvg).toBe(true);
+
       await captureScoutScreenshot(page, '03-ai-breakdown-desktop');
 
       // Verify identical sticky divider, unified highlight capsule & zero clipping under dark color scheme.

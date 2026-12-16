@@ -259,6 +259,67 @@ test.describe('@navigation-and-settings Navigation & Settings', () => {
     }
   });
 
+  test('edit series dialog guards IME Escape/Enter composition and uses monochrome icons across light & dark', async ({
+    browser,
+    baseURL,
+  }) => {
+    const { context, page, errors } = await openPresetPage(browser, 'desktop', '/?latency=0', baseURL);
+    try {
+      await page.getByTestId('series-series-kotori').click();
+      await page.getByTestId('edit-series-btn').click();
+      const dialog = page.getByTestId('edit-series-dialog');
+      await expect(dialog).toBeVisible();
+
+      // Verify zero color emojis inside edit-series-dialog.
+      const dialogEmojis = await dialog.evaluate((el) => (el.textContent ?? '').match(/[\p{Extended_Pictographic}]/gu) ?? []);
+      expect(dialogEmojis, 'edit series dialog must not contain color emojis').toEqual([]);
+
+      // Unsaved title edit + IME composing Escape (isComposing & compositionstart..end & keyCode 229) must NOT dismiss dialog.
+      const titleInput = page.getByTestId('edit-series-title-input');
+      await titleInput.click();
+      await titleInput.fill('ことりの約束（編集中）');
+      await titleInput.evaluate((el) => {
+        el.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true, data: 'こ' }));
+        el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true, isComposing: true }));
+        const wk = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+        Object.defineProperty(wk, 'keyCode', { value: 229 });
+        el.dispatchEvent(wk);
+        el.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true, data: 'ことり' }));
+      });
+      await expect(dialog).toBeVisible();
+      await expect(titleInput).toHaveValue('ことりの約束（編集中）');
+
+      // IME composing Enter inside AniList search input must NOT prematurely trigger search.
+      const searchInput = page.getByTestId('edit-series-search-input');
+      await searchInput.click();
+      await searchInput.fill('zzz-no-match-ime-probe');
+      await searchInput.evaluate((el) => {
+        el.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true, data: 'z' }));
+        el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true, isComposing: true }));
+        const wk = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
+        Object.defineProperty(wk, 'keyCode', { value: 229 });
+        el.dispatchEvent(wk);
+        el.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true, data: 'zzz' }));
+      });
+      // Candidates from initial open are still shown (search was not triggered prematurely).
+      await expect(dialog.locator('[role="option"]').first()).toBeVisible();
+
+      // Verify dark theme layout inside edit-series-dialog.
+      await page.emulateMedia({ colorScheme: 'dark' });
+      await assertNoHorizontalOverflow(page, 'edit-series-dialog dark');
+      await page.emulateMedia({ colorScheme: 'light' });
+
+      // Regular non-composing Escape closes the dialog cleanly.
+      await page.keyboard.press('Escape');
+      await expect(dialog).toHaveCount(0);
+
+      await assertNoHorizontalOverflow(page, 'edit-series-dialog ime');
+      errors.assertZeroErrors('edit-series-dialog ime');
+    } finally {
+      await context.close();
+    }
+  });
+
   for (const preset of ['desktop', 'mobile', 'sidecar'] as readonly ViewportPreset['name'][]) {
     test(`responsive shell layout across tabs (${preset})`, async ({ browser, baseURL }) => {
       const { context, page, errors } = await openPresetPage(browser, preset, '/?latency=0', baseURL);

@@ -7,6 +7,7 @@ import { useIsExpanded } from '../../hooks/useMediaQuery';
 import { useT } from '../../i18n';
 import { cx } from './cx';
 import { IconButton } from './IconButton';
+import { createWindowImeTracker } from './ime';
 
 export interface SheetProps {
   readonly open: boolean;
@@ -199,7 +200,9 @@ export function BottomSheet({
 
   useEffect(() => {
     if (!open) return;
+    const ime = createWindowImeTracker();
     const onKey = (e: KeyboardEvent) => {
+      if (ime.isComposing(e)) return;
       if (e.key === 'Escape') {
         exitDragYRef.current = 0;
         setExitDragY(0);
@@ -207,7 +210,10 @@ export function BottomSheet({
       }
     };
     window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    return () => {
+      ime.dispose();
+      window.removeEventListener('keydown', onKey);
+    };
   }, [open]);
 
   const beginBodyPull = (clientX: number, clientY: number, target: EventTarget | null, pointerId?: number): void => {

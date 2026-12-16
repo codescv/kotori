@@ -343,4 +343,90 @@ describe('SeriesDetail & EditSeriesDialog', () => {
       expect(playerCss).toMatch(/\.k-shell--compact \.k-episode-actions\s*\{[^}]*gap:\s*0;/s);
     });
   });
+
+  describe('EditSeriesDialog IME composition & monochrome cover placeholders', () => {
+    it('does not dismiss on IME composing Escape, does not trigger AniList search on IME composing Enter, and uses monochrome SVG icons', async () => {
+      const host = createMockPlatformHost({ latencyMs: 0 });
+      const [series] = await host.anime.listSeries();
+      expect(series).toBeDefined();
+      await useAnimeStore.getState().loadSeries(host);
+
+      const anilistMod = await import('../downloads/anilist');
+      const searchSpy = vi.spyOn(anilistMod, 'searchAniListMediaList').mockResolvedValue([
+        {
+          id: 130003,
+          nativeTitle: 'ぼっち・ざ・ろっく！',
+          romajiTitle: 'Bocchi the Rock!',
+          englishTitle: 'BOCCHI THE ROCK!',
+          chineseTitle: '孤独摇滚！',
+          seasonYear: 2022,
+          // Deliberately omit coverUrl to verify monochrome placeholder icon instead of color emoji.
+        },
+      ]);
+
+      try {
+        render(
+          <HostProvider host={host}>
+            <SeriesDetail seriesId={series!.id} />
+          </HostProvider>,
+        );
+
+        fireEvent.click(await screen.findByTestId('edit-series-btn'));
+        const dialog = await screen.findByTestId('edit-series-dialog');
+        await waitFor(() => expect(searchSpy).toHaveBeenCalledTimes(1));
+        await waitFor(() => expect(screen.getByTestId('edit-series-candidate-130003')).toBeInTheDocument());
+
+        // No-cover candidate uses monochrome SVG icon (zero color emojis inside dialog).
+        const candThumb = screen.getByTestId('edit-series-candidate-130003').querySelector('.k-anilist-candidate__thumb--none');
+        expect(candThumb).not.toBeNull();
+        expect(candThumb?.querySelector('svg.k-icon')).not.toBeNull();
+        expect(dialog.textContent).not.toMatch(/[\p{Extended_Pictographic}]/u);
+
+        // Edit title and press Escape while IME is composing -> dialog must stay open with edits intact.
+        const titleInput = screen.getByTestId('edit-series-title-input') as HTMLInputElement;
+        fireEvent.focus(titleInput);
+        fireEvent.change(titleInput, { target: { value: 'ことりの約束（改）' } });
+
+        fireEvent.compositionStart(titleInput);
+        const composingEsc = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true, isComposing: true });
+        act(() => {
+          titleInput.dispatchEvent(composingEsc);
+        });
+        expect(screen.getByTestId('edit-series-dialog')).toBeInTheDocument();
+        expect(titleInput).toHaveValue('ことりの約束（改）');
+        fireEvent.compositionEnd(titleInput);
+
+        // In AniList search field, Enter while IME composing (isComposing, keyCode 229, or active composition) must NOT trigger search.
+        const searchInput = screen.getByTestId('edit-series-search-input') as HTMLInputElement;
+        fireEvent.focus(searchInput);
+        fireEvent.change(searchInput, { target: { value: 'フリーレン' } });
+        searchSpy.mockClear();
+
+        const composingEnter = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true, isComposing: true });
+        act(() => {
+          searchInput.dispatchEvent(composingEnter);
+        });
+        const webkitEnter = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
+        Object.defineProperty(webkitEnter, 'keyCode', { value: 229 });
+        act(() => {
+          searchInput.dispatchEvent(webkitEnter);
+        });
+        fireEvent.compositionStart(searchInput);
+        fireEvent.keyDown(searchInput, { key: 'Enter' });
+        expect(searchSpy).not.toHaveBeenCalled();
+
+        // Once composition ends, regular Enter triggers AniList search.
+        fireEvent.compositionEnd(searchInput);
+        fireEvent.keyDown(searchInput, { key: 'Enter' });
+        await waitFor(() => expect(searchSpy).toHaveBeenCalledTimes(1));
+        expect(searchSpy).toHaveBeenCalledWith('フリーレン', 6);
+
+        // Regular Escape after composition ends closes the dialog cleanly.
+        fireEvent.keyDown(searchInput, { key: 'Escape' });
+        await waitFor(() => expect(screen.queryByTestId('edit-series-dialog')).toBeNull());
+      } finally {
+        searchSpy.mockRestore();
+      }
+    });
+  });
 });

@@ -9,6 +9,7 @@ import { Button } from '../../components/m3/Button';
 import { ElevatedCard } from '../../components/m3/Card';
 import { Chip } from '../../components/m3/Chip';
 import { Dialog } from '../../components/m3/Dialog';
+import { Icon } from '../../components/m3/Icon';
 import { IconButton } from '../../components/m3/IconButton';
 import { CircularProgress, LinearProgress } from '../../components/m3/Progress';
 import { useHost } from '../../host/HostContext';
@@ -93,6 +94,7 @@ export function MangaLibrary({ onOpen }: MangaLibraryProps) {
             <Chip
               key={seriesTitle}
               kind="filter"
+              icon="libraryBooks"
               selected={selectedSeries === seriesTitle}
               onClick={() => setSelectedSeries(selectedSeries === seriesTitle ? '__all__' : seriesTitle)}
             >
@@ -118,7 +120,13 @@ export function MangaLibrary({ onOpen }: MangaLibraryProps) {
           return (
             <ElevatedCard key={v.id} className="k-volume-card" onClick={() => onOpen(v.id)} aria-label={displayTitle} data-testid={`volume-${v.id}`}>
               <div className="k-volume-card__cover">
-                {v.coverUrl ? <img src={v.coverUrl} alt="" loading="lazy" /> : <div className="k-volume-card__placeholder">📖</div>}
+                {v.coverUrl ? (
+                  <img src={v.coverUrl} alt="" loading="lazy" />
+                ) : (
+                  <div className="k-volume-card__placeholder">
+                    <Icon name="menuBook" size={40} />
+                  </div>
+                )}
                 <span className={v.hasOcr ? 'k-tag k-volume-card__badge' : 'k-tag k-tag--muted k-volume-card__badge'}>
                   {v.hasOcr ? t('manga.library.ocr') : t('manga.library.raw')}
                 </span>

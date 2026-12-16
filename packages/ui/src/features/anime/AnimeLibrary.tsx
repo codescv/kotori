@@ -5,6 +5,7 @@ import { useRouteStore } from '../../app/routes';
 import { CompactBrandButton } from '../../components/AssistantAvatar';
 import { Button } from '../../components/m3/Button';
 import { FilledCard, OutlinedCard } from '../../components/m3/Card';
+import { Icon } from '../../components/m3/Icon';
 import { CircularProgress } from '../../components/m3/Progress';
 import { useT } from '../../i18n';
 import { formatAnimeSeriesTitle } from '../../lib/cues';
@@ -68,7 +69,9 @@ function SeriesCard({
         {coverUrl ? (
           <img className="k-series-card__cover" src={coverUrl} alt="" loading="lazy" />
         ) : (
-          <div className="k-series-card__cover k-series-card__cover--placeholder">🎬</div>
+          <div className="k-series-card__cover k-series-card__cover--placeholder">
+            <Icon name="movie" size={40} />
+          </div>
         )}
         {meta?.score !== undefined && <span className="k-tag k-tag--tone k-series-card__score">★ {meta.score}%</span>}
       </div>

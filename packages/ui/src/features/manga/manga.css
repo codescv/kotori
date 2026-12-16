@@ -6,7 +6,7 @@
 .k-volume-card__cover { position: relative; aspect-ratio: 5 / 7; background: var(--md-sys-color-surface-container-highest); overflow: hidden; }
 .k-volume-card__cover img { width: 100%; height: 100%; object-fit: cover; display: block; transition: transform var(--md-sys-motion-duration-medium2) var(--md-sys-motion-easing-standard); }
 .k-volume-card:hover .k-volume-card__cover img { transform: scale(1.03); }
-.k-volume-card__placeholder { display: grid; place-items: center; height: 100%; font-size: 48px; }
+.k-volume-card__placeholder { display: grid; place-items: center; height: 100%; color: var(--md-sys-color-on-surface-variant); opacity: 0.7; }
 .k-volume-card__badge { position: absolute; left: 8px; top: 8px; }
 .k-volume-card__body { flex: 1; display: flex; flex-direction: column; gap: 6px; padding: 10px 12px 12px; }
 .k-volume-card__title { font: var(--md-sys-typescale-title-small); overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
@@ -126,6 +126,7 @@
 .k-reader__scrubber-meta span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--md-sys-color-on-surface-variant); }
 .k-reader__jump-back {
   position: absolute; left: 16px; bottom: 52px; z-index: 5;
+  display: inline-flex; align-items: center; gap: 6px;
   padding: 6px 14px; border-radius: 999px; border: 0; cursor: pointer;
   background: var(--md-sys-color-secondary-container); color: var(--md-sys-color-on-secondary-container);
   font: var(--md-sys-typescale-label-large); box-shadow: var(--md-sys-elevation-2);
@@ -323,7 +324,9 @@
 .k-guide__body { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .k-guide__text { font-size: 17px; font-weight: 600; }
 .k-guide__translation { font: var(--md-sys-typescale-body-medium); }
-.k-guide__note { font: var(--md-sys-typescale-body-small); color: var(--md-sys-color-on-surface-variant); }
+.k-guide__sheet-title { display: inline-flex; align-items: center; gap: 6px; }
+.k-guide__note { display: inline-flex; align-items: flex-start; gap: 4px; font: var(--md-sys-typescale-body-small); color: var(--md-sys-color-on-surface-variant); }
+.k-guide__note-icon { flex-shrink: 0; margin-top: 2px; }
 .k-guide-markers { position: absolute; inset: 0; pointer-events: none; }
 .k-guide-marker {
   position: absolute; transform: translate(-30%, -70%); border: 2px solid var(--md-sys-color-surface); pointer-events: auto;

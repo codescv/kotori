@@ -16,8 +16,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { AnimeEpisode, SubtitleCue, SubtitleTrack, TranscriptRow } from '@kotori/core';
 import { BreakdownPanel, type AudioSliceReplay } from '../../../components/breakdown/AiBreakdownPanel';
 import { cx } from '../../../components/m3/cx';
-import { Icon } from '../../../components/m3/Icon';
+import { Icon, type IconName } from '../../../components/m3/Icon';
 import { IconButton } from '../../../components/m3/IconButton';
+import { isImeComposingEvent } from '../../../components/m3/ime';
 import { Menu } from '../../../components/m3/Menu';
 import { CircularProgress } from '../../../components/m3/Progress';
 import { BottomSheet, SideSheet } from '../../../components/m3/Sheet';
@@ -493,15 +494,15 @@ function PlayerView({ seriesId, episode, reloadEpisode }: { readonly seriesId: s
   // - Double-tap / double-click left 35% -> prevRow, right 35% -> nextRow,
   //   center 30% -> play/pause (immersive) or fullscreen (portrait / expanded)
   const [longPressFast, setLongPressFast] = useState(false);
-  const [gestureToast, setGestureToast] = useState<string | undefined>(undefined);
+  const [gestureToast, setGestureToast] = useState<{ readonly icon: IconName; readonly text?: string; readonly label?: string } | undefined>(undefined);
   const savedRateRef = useRef<number>(1);
   const longPressTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const tapTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const suppressClickRef = useRef(false);
 
-  const flashGestureToast = useCallback((label: string) => {
-    setGestureToast(label);
+  const flashGestureToast = useCallback((toast: { readonly icon: IconName; readonly text?: string; readonly label?: string }) => {
+    setGestureToast(toast);
     if (toastTimerRef.current !== undefined) clearTimeout(toastTimerRef.current);
     toastTimerRef.current = setTimeout(() => setGestureToast(undefined), 900);
   }, []);
@@ -602,14 +603,17 @@ function PlayerView({ seriesId, episode, reloadEpisode }: { readonly seriesId: s
       const relX = rect.width > 0 ? (e.clientX - rect.left) / rect.width : 0.5;
       if (relX < 0.35) {
         prevRow();
-        flashGestureToast(t('player.gesturePrevCue'));
+        flashGestureToast({ icon: 'prev', text: t('player.gesturePrevCue') });
       } else if (relX > 0.65) {
         nextRow();
-        flashGestureToast(t('player.gestureNextCue'));
+        flashGestureToast({ icon: 'next', text: t('player.gestureNextCue') });
       } else if (immersive) {
         const c = clockRef.current;
         c.toggle();
-        flashGestureToast(c.playing ? '⏸' : '▶');
+        flashGestureToast({
+          icon: c.playing ? 'pause' : 'play',
+          label: c.playing ? t('player.pause') : t('player.play'),
+        });
       } else {
         toggleFullscreen();
       }
@@ -629,6 +633,7 @@ function PlayerView({ seriesId, episode, reloadEpisode }: { readonly seriesId: s
   // Keyboard shortcuts (ignored while typing).
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
+      if (isImeComposingEvent(e)) return;
       const target = e.target as HTMLElement | null;
       if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) return;
       if (e.metaKey || e.ctrlKey || e.altKey) return;
@@ -831,12 +836,18 @@ function PlayerView({ seriesId, episode, reloadEpisode }: { readonly seriesId: s
           )}
           {longPressFast && (
             <div className="k-player__speed-pill" data-testid="longpress-speed-badge">
-              {t('player.longPressSpeed')}
+              <Icon name="fastForward" size={14} />
+              <span>{t('player.longPressSpeed')}</span>
             </div>
           )}
           {gestureToast && (
-            <div className="k-player__gesture-toast" data-testid="gesture-cue-toast">
-              {gestureToast}
+            <div className="k-player__gesture-toast" data-testid="gesture-cue-toast" data-gesture={gestureToast.icon}>
+              <Icon
+                name={gestureToast.icon}
+                size={gestureToast.text ? 16 : 20}
+                {...(!gestureToast.text && gestureToast.label ? { label: gestureToast.label } : {})}
+              />
+              {gestureToast.text && <span>{gestureToast.text}</span>}
             </div>
           )}
           {clock.simulated && (

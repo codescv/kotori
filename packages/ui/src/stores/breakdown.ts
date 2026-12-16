@@ -238,7 +238,7 @@ export const useBreakdownStore = create<BreakdownState>()((set, get) => ({
       set((s) => ({ thread: [...s.thread, answer], followUpPending: false, streamingText: undefined }));
     } catch (e) {
       if (get().explanation?.id !== explanationId) return;
-      const failure: FollowUpMessage = { id: `err-${Date.now()}`, role: 'model', text: `⚠️ ${errorMessage(e)}`, createdAt: Date.now() };
+      const failure: FollowUpMessage = { id: `err-${Date.now()}`, role: 'model', text: errorMessage(e), createdAt: Date.now() };
       set((s) => ({ thread: [...s.thread, failure], followUpPending: false, streamingText: undefined }));
     }
   },

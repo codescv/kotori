@@ -8,6 +8,7 @@ import type { FollowUpMessage } from '@kotori/core';
 import type { MessageKey, Translate } from '../../i18n';
 import { Chip } from '../m3/Chip';
 import { cx } from '../m3/cx';
+import { Icon } from '../m3/Icon';
 import { IconButton } from '../m3/IconButton';
 import { TextField } from '../m3/TextField';
 
@@ -105,11 +106,15 @@ export function FollowUpThread({ thread, streamingText, pending, onAsk, t }: Fol
         ))}
       </div>
       <div className="k-followup__messages">
-        {thread.map((m) => (
-          <div key={m.id} className={cx('k-msg', `k-msg--${m.role}`)} data-testid={`msg-${m.role}`}>
-            {renderLight(m.text)}
-          </div>
-        ))}
+        {thread.map((m) => {
+          const isErr = m.role === 'model' && m.id.startsWith('err-');
+          return (
+            <div key={m.id} className={cx('k-msg', `k-msg--${m.role}`, isErr && 'k-msg--error')} data-testid={`msg-${m.role}`}>
+              {isErr && <Icon name="error" size={15} className="k-msg__err-icon" />}
+              <span className="k-msg__body">{renderLight(m.text)}</span>
+            </div>
+          );
+        })}
         {pending && (
           <div className="k-msg k-msg--model is-streaming" data-testid="msg-streaming">
             {streamingText ? renderLight(streamingText) : <span className="k-muted">{t('followup.thinking')}</span>}

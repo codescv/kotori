@@ -316,8 +316,8 @@ export function createMockPlatformHost(options: MockHostOptions = {}): MockPlatf
     if (/例句|example|例文/.test(q)) return en ? 'Examples:\n1. **もう食べてんじゃねぇか。** — You’re already eating, aren’t you?\n2. **何してんの？** — What are you doing?' : '例句：\n1. **もう食べてんじゃねぇか。**——你不是已经在吃了吗？\n2. **何してんの？**——你在干嘛？（ている→てる→てん）';
     if (/语气|tone|ニュアンス/.test(q)) return en ? 'The tone is casual and a bit rough; it is typical of close friends or teasing.' : `这句话语气随意、略带粗鲁，常见于熟人之间的吐槽。\`${canned(s)}\` 不适合对上级使用。`;
     return en
-      ? `Good question! In “${canned(s)}”, the spoken form contracts the textbook form — see the 🔥 card for each step.`
-      : `好问题！在「${canned(s)}」里，口语形是由教科书形缩约而来的：**ている → てる → てん**，**ない → ねぇ**。详见 🔥 口语演变卡片。`;
+      ? `Good question! In “${canned(s)}”, the spoken form contracts the textbook form — see the spoken evolution card for each step.`
+      : `好问题！在「${canned(s)}」里，口语形是由教科书形缩约而来的：**ている → てる → てん**，**ない → ねぇ**。详见口语演变卡片。`;
   }
 
   async function explainImpl(req: ExplainRequest, signal?: AbortSignal): Promise<SentenceExplanation> {

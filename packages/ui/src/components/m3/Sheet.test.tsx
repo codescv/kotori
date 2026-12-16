@@ -576,4 +576,24 @@ describe('BottomSheet stranded scrollTop (v0.1.44 iOS 这个页面无法滚动)'
     expect(notPrevented).toBe(false);
     expect(sheet.dataset['snap']).toBe('expanded');
   });
+
+  it('ignores Escape while IME composition is active and closes once composition ends', () => {
+    const onClose = vi.fn();
+    render(
+      <BottomSheet open onClose={onClose} title="AI 解析">
+        <input data-testid="sheet-input" />
+      </BottomSheet>,
+    );
+    const input = screen.getByTestId('sheet-input');
+    input.focus();
+
+    fireEvent.compositionStart(input);
+    const composingEsc = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true, isComposing: true });
+    input.dispatchEvent(composingEsc);
+    expect(onClose).not.toHaveBeenCalled();
+
+    fireEvent.compositionEnd(input);
+    fireEvent.keyDown(input, { key: 'Escape' });
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
 });

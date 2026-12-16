@@ -4,6 +4,8 @@ import type { AnimeSeries, AnimeSeriesUpdatePatch } from '@kotori/core';
 import { Button } from '../../components/m3/Button';
 import { cx } from '../../components/m3/cx';
 import { Dialog } from '../../components/m3/Dialog';
+import { Icon } from '../../components/m3/Icon';
+import { useImeCompositionGuard } from '../../components/m3/ime';
 import { LinearProgress } from '../../components/m3/Progress';
 import { TextField } from '../../components/m3/TextField';
 import { useHost } from '../../host/HostContext';
@@ -31,6 +33,7 @@ export function EditSeriesDialog({ open, series, onClose }: EditSeriesDialogProp
   const [searching, setSearching] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | undefined>();
+  const searchIme = useImeCompositionGuard();
 
   useEffect(() => {
     if (!open) return;
@@ -155,7 +158,11 @@ export function EditSeriesDialog({ open, series, onClose }: EditSeriesDialogProp
           label={t('anime.edit.searchLabel')}
           value={searchQuery}
           onValueChange={setSearchQuery}
+          onCompositionStart={searchIme.onCompositionStart}
+          onCompositionEnd={searchIme.onCompositionEnd}
+          onBlur={searchIme.resetComposition}
           onKeyDown={(e) => {
+            if (searchIme.isComposing(e)) return;
             if (e.key === 'Enter') {
               e.preventDefault();
               void runSearch();
@@ -202,7 +209,9 @@ export function EditSeriesDialog({ open, series, onClose }: EditSeriesDialogProp
               {c.coverUrl ? (
                 <img className="k-anilist-candidate__thumb" src={c.coverUrl} alt="" loading="lazy" />
               ) : (
-                <div className="k-anilist-candidate__thumb k-anilist-candidate__thumb--none">🎬</div>
+                <div className="k-anilist-candidate__thumb k-anilist-candidate__thumb--none">
+                  <Icon name="movie" size={20} />
+                </div>
               )}
               <div className="k-anilist-candidate__body">
                 <span className="k-title-small" lang="ja">

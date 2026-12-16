@@ -79,11 +79,15 @@ describe('VocabList — three adaptive dictionary states', () => {
     const freq = within(item).getAllByTestId('vocab-freq-badge');
     expect(freq.map((f) => f.textContent)).toEqual(['[JPDB #3,851]']);
     const senses = within(item).getByTestId('vocab-dict-senses');
-    expect(senses.textContent).toContain('📖 词典释义');
+    expect(senses.textContent).toContain('词典释义');
+    expect(senses.querySelector('.k-dict-senses__label svg.k-icon')).not.toBeNull();
     expect(senses.textContent).toContain('赌博，打赌，押注');
     expect(senses.textContent).toContain('命を賭けて戦う');
-    expect(item.textContent).toContain('🎯 语境义');
-    expect(item.textContent).toContain('💡 语感');
+    expect(item.textContent).toContain('语境义');
+    expect(item.textContent).toContain('语感');
+    expect(item.querySelectorAll('.k-vocab__label svg.k-icon').length).toBeGreaterThanOrEqual(2);
+    expect(item.querySelector('.k-vocab__tts svg.k-icon')).not.toBeNull();
+    expect(item.textContent).not.toMatch(/[\p{Extended_Pictographic}]/u);
     expect(item.textContent).toContain('孤注一掷');
   });
 
@@ -102,7 +106,8 @@ describe('VocabList — three adaptive dictionary states', () => {
     const item = screen.getByTestId(`vocab-${v.id}`);
     const toggle = await within(item).findByTestId('vocab-uncertain-candidates');
     expect(item).toHaveAttribute('data-dict-status', 'uncertain');
-    expect(toggle.textContent).toContain('📖 词典同音候选 (4)');
+    expect(toggle.textContent).toContain('词典同音候选 (4)');
+    expect(toggle.querySelector('svg.k-icon')).not.toBeNull();
     expect(toggle.textContent).toContain('賭ける[2](#3,851)');
     expect(toggle.textContent).toContain('欠ける[0]');
     expect(within(item).getByTestId('vocab-freq-badge').textContent).toBe('[JPDB かける(假名表记) #202]');
@@ -133,7 +138,7 @@ describe('VocabList — three adaptive dictionary states', () => {
     expect(within(item).queryByTestId('vocab-pitch-badge')).toBeNull();
     expect(within(item).queryByTestId('vocab-freq-badge')).toBeNull();
     expect(within(item).queryByTestId('vocab-dict-senses')).toBeNull();
-    expect(item.textContent).not.toContain('🎯');
+    expect(item.textContent).not.toContain('语境义');
     expect(item.textContent).toContain('赌上，押上');
     expect(item.textContent).toContain('活用');
     expect(host.calls.get('dict.enrichVocab') ?? 0).toBe(0);
@@ -271,12 +276,12 @@ describe('Unified inline <VocabItem compact /> in ChunkCard & AiBreakdownPanel',
 
     const senses = within(compactCard).getByTestId('vocab-dict-senses');
     expect(senses.textContent).toContain('吃，食用');
-    // Compact mode: showLabel={false}, limit={2}, no POS chip, no 🎯 语境义 prefix, no notes.
-    expect(senses.textContent).not.toContain('📖 词典释义');
+    // Compact mode: showLabel={false}, limit={2}, no POS chip, no 语境义 prefix, no notes.
+    expect(senses.textContent).not.toContain('词典释义');
     expect(senses.querySelectorAll('li').length).toBeLessThanOrEqual(2);
     expect(compactCard.querySelector('.k-pos')).toBeNull();
-    expect(compactCard.textContent).not.toContain('🎯 语境义');
-    expect(compactCard.textContent).not.toContain('💡 语感');
+    expect(compactCard.textContent).not.toContain('语境义');
+    expect(compactCard.textContent).not.toContain('语感');
 
     // Only 1 batch enrichVocab RPC for the whole sentence; switching chunks in the unified 0-tab flow triggers 0 extra RPCs.
     expect(screen.queryAllByRole('tab')).toHaveLength(0);
@@ -287,7 +292,7 @@ describe('Unified inline <VocabItem compact /> in ChunkCard & AiBreakdownPanel',
     expect(screen.getByTestId(`chunk-vocab-chip-${taberu.id}`)).toBeInTheDocument();
     expect(host.calls.get('dict.enrichVocab')).toBe(1);
 
-    // Compact mode renders v.notes without the '💡 语感' prefix.
+    // Compact mode renders v.notes without the '语感' prefix.
     act(() => {
       opening = useBreakdownStore.getState().open(host, {
         sentence: BET.sentence,
@@ -301,7 +306,7 @@ describe('Unified inline <VocabItem compact /> in ChunkCard & AiBreakdownPanel',
     const kakeruBet = vocabByLemma(BET, '賭ける');
     const compactBet = screen.getByTestId(`chunk-vocab-${kakeruBet.id}`);
     expect(compactBet.textContent).toContain('孤注一掷');
-    expect(compactBet.textContent).not.toContain('💡 语感');
+    expect(compactBet.textContent).not.toContain('语感');
   });
 
   it('highlights full katakana word in BreakdownSkeleton and preserves click focus inside ChunkCard without bubbling or reordering', async () => {
@@ -381,7 +386,8 @@ describe('Unified inline <VocabItem compact /> in ChunkCard & AiBreakdownPanel',
     );
     const compactKakeru = screen.getByTestId(`chunk-vocab-${kakeru.id}`);
     const toggle = await within(compactKakeru).findByTestId('vocab-uncertain-candidates');
-    expect(toggle.textContent).toContain('📖 词典同音候选 (4)');
+    expect(toggle.textContent).toContain('词典同音候选 (4)');
+    expect(toggle.querySelector('svg.k-icon')).not.toBeNull();
     unmount();
 
     // Auto-scroll guard in VocabList: index 0 does not scroll on initial mount; moving focus scrolls only the primary item.

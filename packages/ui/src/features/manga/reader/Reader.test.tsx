@@ -285,9 +285,10 @@ describe('Reader — Android default width-fit & touch gestures', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
     await waitFor(() => expect(screen.queryByTestId('manga-toc-sheet')).toBeNull());
 
-    // Jumping >= 3 pages shows the floating "↩ 跳回第 2 页" pill button, which returns on click
+    // Jumping >= 3 pages shows the floating "跳回第 2 页" pill button with monochrome undo SVG icon, which returns on click
     const jumpBackBtn = screen.getByTestId('jump-return-btn');
-    expect(jumpBackBtn).toHaveTextContent('↩ 跳回第 2 页');
+    expect(jumpBackBtn).toHaveTextContent('跳回第 2 页');
+    expect(jumpBackBtn.querySelector('svg.k-icon')).not.toBeNull();
     fireEvent.click(jumpBackBtn);
     expect(spread().dataset['pageIndexes']).toBe('1');
   });

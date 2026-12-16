@@ -9,6 +9,7 @@ import { useState } from 'react';
 import type { DictionarySenseGroup } from '@kotori/core';
 import { useT } from '../../i18n';
 import { cx } from '../m3/cx';
+import { Icon } from '../m3/Icon';
 
 const CIRCLED = '①②③④⑤⑥⑦⑧⑨⑩';
 
@@ -33,7 +34,12 @@ export function DictSenses({ groups, limit = 3, showLabel = true, showHeadwords,
   let budget = expanded ? Number.POSITIVE_INFINITY : limit;
   return (
     <div className="k-dict-senses" data-testid={testId}>
-      {showLabel && <div className="k-dict-senses__label">{t('dict.senses')}</div>}
+      {showLabel && (
+        <div className="k-dict-senses__label">
+          <Icon name="menuBook" size={14} />
+          <span>{t('dict.senses')}</span>
+        </div>
+      )}
       {withSenses.map((g, gi) => {
         if (budget <= 0) return null;
         const visible = g.senses.slice(0, budget);

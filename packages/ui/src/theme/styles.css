@@ -249,7 +249,7 @@ button:disabled { cursor: default; }
 }
 .k-badge--nav { position: absolute; top: -2px; right: 8px; }
 .k-tag {
-  display: inline-flex; align-items: center; height: 24px; padding: 0 8px;
+  display: inline-flex; align-items: center; gap: 4px; height: 24px; padding: 0 8px;
   border-radius: var(--md-sys-shape-corner-small);
   background: var(--md-sys-color-secondary-container); color: var(--md-sys-color-on-secondary-container);
   font: var(--md-sys-typescale-label-medium);
@@ -690,7 +690,7 @@ textarea.k-field__input ~ .k-field__label { top: 18px; }
   background: #0f1113; transition: max-height var(--md-sys-motion-duration-short4);
 }
 .k-breakdown__bubble-crop.is-expanded .k-breakdown__bubble-crop-svg { max-height: 240px; }
-.k-breakdown__bubble-crop-hint { font: var(--md-sys-typescale-label-small); color: var(--md-sys-color-on-surface-variant); }
+.k-breakdown__bubble-crop-hint { display: inline-flex; align-items: center; gap: 4px; font: var(--md-sys-typescale-label-small); color: var(--md-sys-color-on-surface-variant); }
 .k-breakdown__action-pill {
   display: inline-flex; align-items: center; gap: 4px; height: 28px; padding: 0 10px;
   border-radius: 999px; border: 1px solid var(--md-sys-color-outline-variant);
@@ -704,7 +704,7 @@ textarea.k-field__input ~ .k-field__label { top: 18px; }
   background: color-mix(in srgb, var(--md-sys-color-tertiary-container) 65%, transparent);
   color: var(--md-sys-color-on-tertiary-container);
 }
-.k-breakdown__cultural-icon { font-size: 16px; line-height: 1.4; flex-shrink: 0; }
+.k-breakdown__cultural-icon { display: inline-flex; align-items: center; justify-content: center; margin-top: 2px; flex-shrink: 0; }
 .k-breakdown__cultural-body { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .k-breakdown__cultural-label { font: var(--md-sys-typescale-label-small); font-weight: 700; opacity: 0.9; }
 .k-breakdown__cultural-text { margin: 0; font: var(--md-sys-typescale-body-small); }
@@ -763,12 +763,15 @@ textarea.k-field__input ~ .k-field__label { top: 18px; }
 .k-chunk-card.is-active .k-chunk-card__role { color: inherit; opacity: 0.8; }
 .k-chunk-card__reading { font: var(--md-sys-typescale-body-small); color: var(--md-sys-color-on-surface-variant); margin: -2px 0 6px 32px; }
 .k-chunk-card.is-active .k-chunk-card__reading { color: inherit; opacity: 0.75; }
-.k-chunk-card__row { display: grid; grid-template-columns: 22px auto 1fr; align-items: baseline; gap: 4px 8px; margin: 4px 0 0 0; font: var(--md-sys-typescale-body-medium); }
+.k-chunk-card__row { display: grid; grid-template-columns: 20px auto 1fr; align-items: baseline; gap: 4px 8px; margin: 4px 0 0 0; font: var(--md-sys-typescale-body-medium); }
+.k-chunk-card__emoji { display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; align-self: start; margin-top: 2px; color: var(--md-sys-color-on-surface-variant); }
+.k-chunk-card.is-active .k-chunk-card__emoji,
+.k-chunk-card__spoken .k-chunk-card__emoji { color: inherit; opacity: 0.85; }
 .k-chunk-card__row-label { font: var(--md-sys-typescale-label-medium); opacity: 0.8; white-space: nowrap; }
 .k-chunk-card__row-value { overflow-wrap: anywhere; min-width: 0; }
 .k-chunk-card__textbook .k-chunk-card__row-value { font-weight: 600; }
 .k-chunk-card__spoken {
-  grid-template-columns: 22px minmax(0, 1fr);
+  grid-template-columns: 20px minmax(0, 1fr);
   padding: 6px 8px; margin-top: 6px; border-radius: var(--md-sys-shape-corner-small);
   background: color-mix(in srgb, var(--md-sys-color-tertiary-container) 70%, transparent);
   color: var(--md-sys-color-on-tertiary-container);
@@ -787,7 +790,8 @@ textarea.k-field__input ~ .k-field__label { top: 18px; }
   color: inherit;
 }
 .k-chunk-card__meaning { margin: 8px 0 0; font: var(--md-sys-typescale-body-large); }
-.k-chunk-card__nuance { margin: 4px 0 0; font: var(--md-sys-typescale-body-medium); opacity: 0.85; }
+.k-chunk-card__nuance { display: flex; align-items: flex-start; gap: 6px; margin: 4px 0 0; font: var(--md-sys-typescale-body-medium); opacity: 0.85; }
+.k-chunk-card__nuance-icon { flex-shrink: 0; margin-top: 3px; }
 .k-chunk-card__warn { margin: 4px 0 0; font: var(--md-sys-typescale-body-small); color: var(--md-sys-color-error); }
 .k-chunk-card__vocab { margin: 8px 0 0; padding: 8px 0 0; list-style: none; border-top: 1px solid color-mix(in srgb, currentColor 18%, transparent); display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; font: var(--md-sys-typescale-body-medium); }
 .k-chunk-card__vocab-item { display: inline-flex; align-items: center; gap: 4px; }

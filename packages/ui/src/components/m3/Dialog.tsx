@@ -3,6 +3,7 @@ import { useEffect, useRef, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { registerBackInterceptor } from '../../app/routes';
 import { cx } from './cx';
+import { createWindowImeTracker } from './ime';
 import { useIsInactiveTabSlide } from './tabSlideContext';
 import { Icon, type IconName } from './Icon';
 
@@ -57,7 +58,9 @@ export function Dialog({ open, onClose, title, icon, children, actions, classNam
   }, [shown]);
   useEffect(() => {
     if (!shown) return;
+    const ime = createWindowImeTracker();
     const onKey = (e: KeyboardEvent) => {
+      if (ime.isComposing(e)) return;
       if (e.key === 'Escape') {
         e.stopPropagation();
         onCloseRef.current();
@@ -65,7 +68,10 @@ export function Dialog({ open, onClose, title, icon, children, actions, classNam
     };
     window.addEventListener('keydown', onKey, true);
     focusInitial(ref.current);
-    return () => window.removeEventListener('keydown', onKey, true);
+    return () => {
+      ime.dispose();
+      window.removeEventListener('keydown', onKey, true);
+    };
   }, [shown]);
   if (!shown) return null;
   const node = (

@@ -68,10 +68,12 @@ describe('AiBreakdownPanel – bidirectional chunk highlight', () => {
     expect(glyphAt(sentence(), 2)).toHaveClass('is-hl');
     expect(glyphAt(sentence(), 7)).toHaveClass('is-hl');
     expect(glyphAt(sentence(), 1)).not.toHaveClass('is-hl');
-    // 📘 textbook form + 🔥 spoken evolution shown on the card
-    expect(screen.getByTestId('chunk-c1').textContent).toContain('ているのではない');
-    expect(screen.getByTestId('chunk-c1').textContent).toContain('🔥');
+    // Textbook form + spoken evolution shown on the card with monochrome SVG icons (no color emojis)
     const c1 = screen.getByTestId('chunk-c1');
+    expect(c1.textContent).toContain('ているのではない');
+    expect(c1.querySelector('.k-chunk-card__textbook svg.k-icon')).not.toBeNull();
+    expect(c1.querySelector('.k-chunk-card__spoken svg.k-icon')).not.toBeNull();
+    expect(c1.textContent).not.toMatch(/[\p{Extended_Pictographic}]/u);
     const spoken = c1.querySelector('.k-chunk-card__spoken');
     expect(spoken).not.toBeNull();
     const formalityMeter = spoken?.querySelector('.k-chunk-card__spoken-head [role="meter"].k-formality');
@@ -139,7 +141,8 @@ describe('AiBreakdownPanel – bidirectional chunk highlight', () => {
     // Active chunk (c1) expands compact VocabItem and displays inline grammar.
     const activeVocab = screen.getByTestId('chunk-vocab-v1');
     expect(activeVocab).toHaveAttribute('aria-current', 'true');
-    expect(screen.getByTestId('chunk-grammar-g0')).toHaveTextContent('📐 〜ているのではない · N3');
+    expect(screen.getByTestId('chunk-grammar-g0')).toHaveTextContent('〜ているのではない · N3');
+    expect(screen.getByTestId('chunk-grammar-g0').querySelector('svg.k-icon')).not.toBeNull();
     expect(screen.queryByTestId('chunk-vocab-chip-v1')).toBeNull();
 
     // Inactive chunks (c0, c2) collapse vocab to clickable lemma chips.
@@ -174,9 +177,10 @@ describe('AiBreakdownPanel – bidirectional chunk highlight', () => {
       ),
     };
     render(<Harness explanation={withPattern} />);
-    expect(screen.getByTestId('chunk-grammar-pattern-c0')).toHaveTextContent('📐 〜てみる');
+    expect(screen.getByTestId('chunk-grammar-pattern-c0')).toHaveTextContent('〜てみる');
+    expect(screen.getByTestId('chunk-grammar-pattern-c0').querySelector('svg.k-icon')).not.toBeNull();
     // c1's grammarPattern matches legacy g0.pattern (modulo tilde variant) -> deduplicated.
-    expect(screen.getByTestId('chunk-grammar-g0')).toHaveTextContent('📐 〜ているのではない · N3');
+    expect(screen.getByTestId('chunk-grammar-g0')).toHaveTextContent('〜ているのではない · N3');
     expect(screen.queryByTestId('chunk-grammar-pattern-c1')).toBeNull();
   });
 
@@ -210,7 +214,8 @@ describe('AiBreakdownPanel – bidirectional chunk highlight', () => {
     expect(screen.getByTestId('chunk-vocab-v_straddle')).toBeInTheDocument();
     const orphanSection = screen.getByTestId('breakdown-orphan-vocab');
     expect(orphanSection).toHaveTextContent('未对齐惯用语');
-    expect(orphanSection).toHaveTextContent('📐 〜っけ');
+    expect(orphanSection).toHaveTextContent('〜っけ');
+    expect(orphanSection.querySelector('.k-chunk-card__evo-tag--grammar svg.k-icon')).not.toBeNull();
   });
 
   it('horizontal chunkSwipe switches active chunks while respecting -1 initial state, viewport edges, and exclusions', () => {
@@ -326,15 +331,19 @@ describe('AiBreakdownPanel – bidirectional chunk highlight', () => {
     // Cached tag is dropped from the meta row even when explanation.fromCache is true.
     expect(container.querySelector('.k-tag--muted')).toBeNull();
     expect(screen.queryByText(t('breakdown.fromCache'))).toBeNull();
-    // Subtitle audio available: slow audio uses "🐢 慢放" and TTS button is hidden.
-    expect(screen.getByTestId('breakdown-slow-audio')).toHaveTextContent('🐢 慢放');
+    // Subtitle audio available: slow audio uses monochrome SVG + "慢放" and TTS button is hidden.
+    const slowBtn = screen.getByTestId('breakdown-slow-audio');
+    expect(slowBtn).toHaveTextContent('慢放');
+    expect(slowBtn.querySelector('svg.k-icon')).not.toBeNull();
     expect(screen.queryByTestId('breakdown-tts-sentence')).toBeNull();
     fireEvent.click(screen.getByTestId('breakdown-replay-audio'));
     expect(replayed).toBe(true);
 
-    // Manga / manual sentence without source audio: "🗣️ 朗读" TTS pill is rendered.
+    // Manga / manual sentence without source audio: monochrome SVG + "朗读" TTS pill is rendered.
     rerender(<AiBreakdownPanel explanation={withCultural} focusCharIndex={0} onFocusChange={() => {}} t={t} />);
-    expect(screen.getByTestId('breakdown-tts-sentence')).toHaveTextContent('🗣️ 朗读');
+    const ttsBtn = screen.getByTestId('breakdown-tts-sentence');
+    expect(ttsBtn).toHaveTextContent('朗读');
+    expect(ttsBtn.querySelector('svg.k-icon')).not.toBeNull();
   });
 });
 
@@ -351,9 +360,9 @@ describe('AiBreakdownPanel – compaction, notices, shadowing', () => {
     expect(screen.getByTestId('chunk-reading-c0')).toHaveTextContent('たべ');
     expect(screen.queryByTestId('chunk-reading-c1')).toBeNull();
     expect(screen.queryByTestId('chunk-reading-c2')).toBeNull();
-    // c1 keeps its 📘 row (ているのではない ≠ てんじゃねぇ); c2 (よ = よ, no evolution) loses it.
-    expect(screen.getByTestId('chunk-c1').textContent).toContain('📘');
-    expect(screen.getByTestId('chunk-c2').textContent).not.toContain('📘');
+    // c1 keeps its textbook row (ているのではない ≠ てんじゃねぇ); c2 (よ = よ, no evolution) loses it.
+    expect(screen.getByTestId('chunk-c1').querySelector('.k-chunk-card__textbook svg.k-icon')).not.toBeNull();
+    expect(screen.getByTestId('chunk-c2').querySelector('.k-chunk-card__textbook')).toBeNull();
   });
 
   it('shows romaji only with settings.anime.showRomaji', () => {
@@ -403,23 +412,24 @@ describe('AiBreakdownPanel – compaction, notices, shadowing', () => {
     onReplayAudio.mockClear();
 
     const shadow = screen.getByTestId('breakdown-shadow-audio');
-    expect(shadow).toHaveTextContent('🗣 跟读');
+    expect(shadow).toHaveTextContent('跟读');
+    expect(shadow.querySelector('svg.k-icon')).not.toBeNull();
     fireEvent.click(shadow);
     expect(onReplayAudio).toHaveBeenCalledTimes(1);
     expect(onReplayAudio).toHaveBeenLastCalledWith(1);
     expect(shadow).toHaveAttribute('data-phase', 'listen');
     act(() => void vi.advanceTimersByTime(2300)); // slice (2000) + padding
     expect(shadow).toHaveAttribute('data-phase', 'speak');
-    expect(shadow).toHaveTextContent('🎙 请跟读… 3s'); // ceil(2.4 s)
+    expect(shadow).toHaveTextContent('请跟读… 3s'); // ceil(2.4 s)
     act(() => void vi.advanceTimersByTime(1000));
-    expect(shadow).toHaveTextContent('🎙 请跟读… 2s');
+    expect(shadow).toHaveTextContent('请跟读… 2s');
     expect(onReplayAudio).toHaveBeenCalledTimes(1);
     act(() => void vi.advanceTimersByTime(1400)); // pause = 2400 ms total
     expect(onReplayAudio).toHaveBeenCalledTimes(2);
     expect(shadow).toHaveAttribute('data-phase', 'compare');
     act(() => void vi.advanceTimersByTime(2300));
     expect(shadow).toHaveAttribute('data-phase', 'idle');
-    expect(shadow).toHaveTextContent('🗣 跟读');
+    expect(shadow).toHaveTextContent('跟读');
   });
 
   it('opens at scrollTop 0 when the first chunk is focused', () => {

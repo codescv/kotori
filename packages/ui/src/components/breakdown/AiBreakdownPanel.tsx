@@ -27,6 +27,7 @@ import { speakJapanese } from '../../lib/tts';
 import { AssistantAvatar } from '../AssistantAvatar';
 import { Button } from '../m3/Button';
 import { cx } from '../m3/cx';
+import { Icon, type IconName } from '../m3/Icon';
 import { IconButton } from '../m3/IconButton';
 import { LinearProgress } from '../m3/Progress';
 import { ChunkCard } from './ChunkCard';
@@ -132,7 +133,8 @@ function BubbleCropHeader({ preview, t }: { readonly preview: BubbleCropPreview;
         />
       </svg>
       <span className="k-breakdown__bubble-crop-hint">
-        {expanded ? t('breakdown.bubbleCropExpanded') : t('breakdown.bubbleCropCollapsed')}
+        <Icon name={expanded ? 'search' : 'image'} size={14} />
+        <span>{expanded ? t('breakdown.bubbleCropExpanded') : t('breakdown.bubbleCropCollapsed')}</span>
       </span>
     </div>
   );
@@ -317,6 +319,14 @@ export function AiBreakdownPanel({
     });
     later(slice + pause + slice, () => setShadowPhase('idle'));
   }, [onReplayAudio, audioDurationMs, shadowPhase, clearShadow]);
+  const shadowIcon: IconName =
+    shadowPhase === 'listen'
+      ? 'headphones'
+      : shadowPhase === 'speak'
+        ? 'mic'
+        : shadowPhase === 'compare'
+          ? 'repeat'
+          : 'recordVoice';
   const shadowLabel =
     shadowPhase === 'listen'
       ? t('breakdown.shadow.listen')
@@ -364,7 +374,8 @@ export function AiBreakdownPanel({
               title={t('breakdown.audio.replayTitle')}
               data-testid="breakdown-replay-audio"
             >
-              {t('breakdown.audio.replay')}
+              <Icon name="volumeUp" size={14} />
+              <span>{t('breakdown.audio.replay')}</span>
             </button>
           )}
           {onReplayAudio && (
@@ -375,7 +386,8 @@ export function AiBreakdownPanel({
               title={t('breakdown.audio.slowTitle')}
               data-testid="breakdown-slow-audio"
             >
-              {t('breakdown.audio.slow')}
+              <Icon name="slowMotion" size={14} />
+              <span>{t('breakdown.audio.slow')}</span>
             </button>
           )}
           {canShadow && (
@@ -389,7 +401,8 @@ export function AiBreakdownPanel({
               data-testid="breakdown-shadow-audio"
               data-phase={shadowPhase}
             >
-              {shadowLabel}
+              <Icon name={shadowIcon} size={14} />
+              <span>{shadowLabel}</span>
             </button>
           )}
           {!onReplayAudio && (
@@ -400,7 +413,8 @@ export function AiBreakdownPanel({
               title={t('breakdown.tts.title')}
               data-testid="breakdown-tts-sentence"
             >
-              {t('breakdown.tts.label')}
+              <Icon name="volumeUp" size={14} />
+              <span>{t('breakdown.tts.label')}</span>
             </button>
           )}
           <IconButton icon="file" size="small" label={t('breakdown.copy')} onClick={copy} />
@@ -433,7 +447,7 @@ export function AiBreakdownPanel({
         {dialogueRelation && (
           <div className="k-breakdown__relation" data-testid="breakdown-dialogue-relation">
             <span className="k-breakdown__cultural-icon" aria-hidden="true">
-              🔗
+              <Icon name="link" size={16} />
             </span>
             <div className="k-breakdown__cultural-body">
               <strong className="k-breakdown__cultural-label">{t('breakdown.dialogueRelation')}</strong>
@@ -453,7 +467,9 @@ export function AiBreakdownPanel({
         )}
         {explanation.culturalNote && (
           <div className="k-breakdown__cultural-note" data-testid="breakdown-cultural-note">
-            <span className="k-breakdown__cultural-icon" aria-hidden="true">💡</span>
+            <span className="k-breakdown__cultural-icon" aria-hidden="true">
+              <Icon name="lightbulb" size={16} />
+            </span>
             <div className="k-breakdown__cultural-body">
               <strong className="k-breakdown__cultural-label">{t('breakdown.culturalNote')}</strong>
               <p className="k-breakdown__cultural-text">{explanation.culturalNote}</p>
@@ -503,8 +519,11 @@ export function AiBreakdownPanel({
                 {unlinkedGrammar.map((g) => (
                   <div key={g.id} className="k-chunk-card__grammar-item" data-testid={`chunk-grammar-${g.id}`}>
                     <span className="k-chunk-card__evo-tag k-chunk-card__evo-tag--grammar" lang="ja">
-                      📐 {g.pattern}
-                      {g.jlpt ? ` · ${g.jlpt}` : ''}
+                      <Icon name="squareFoot" size={13} />
+                      <span>
+                        {g.pattern}
+                        {g.jlpt ? ` · ${g.jlpt}` : ''}
+                      </span>
                     </span>
                     {g.explanation && <span className="k-chunk-card__grammar-meaning">{g.explanation}</span>}
                   </div>

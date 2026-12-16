@@ -4,6 +4,7 @@ import { createPortal } from 'react-dom';
 import { registerBackInterceptor } from '../../app/routes';
 import { cx } from './cx';
 import { Icon, type IconName } from './Icon';
+import { createWindowImeTracker } from './ime';
 
 export interface MenuItem {
   readonly key: string;
@@ -183,7 +184,9 @@ export function Menu({ trigger, items, align = 'end', placement = 'auto', classN
       if (anchorRef.current?.contains(target) || menuRef.current?.contains(target)) return;
       setOpen(false);
     };
+    const ime = createWindowImeTracker();
     const onKey = (e: KeyboardEvent) => {
+      if (ime.isComposing(e)) return;
       if (e.key === 'Escape') {
         e.stopPropagation();
         setOpen(false);
@@ -192,6 +195,7 @@ export function Menu({ trigger, items, align = 'end', placement = 'auto', classN
     document.addEventListener('mousedown', onDown);
     window.addEventListener('keydown', onKey, true);
     return () => {
+      ime.dispose();
       document.removeEventListener('mousedown', onDown);
       window.removeEventListener('keydown', onKey, true);
     };

@@ -1,6 +1,7 @@
 /** Plain M3 tooltip: portals to escape overflow clipping and clamps/flips inside the viewport. */
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
+import { createWindowImeTracker } from './ime';
 
 const VIEWPORT_MARGIN = 8;
 const TRIGGER_GAP = 6;
@@ -72,11 +73,16 @@ export function Tooltip({ text, children }: { readonly text: string; readonly ch
 
   useEffect(() => {
     if (!open) return;
+    const ime = createWindowImeTracker();
     const onKey = (e: KeyboardEvent) => {
+      if (ime.isComposing(e)) return;
       if (e.key === 'Escape') setOpen(false);
     };
     window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    return () => {
+      ime.dispose();
+      window.removeEventListener('keydown', onKey);
+    };
   }, [open]);
 
   useLayoutEffect(() => {

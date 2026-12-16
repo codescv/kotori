@@ -20,6 +20,7 @@ import type { GrammarPoint, Id, SemanticChunk, VocabEnrichment, VocabEntry } fro
 import type { Translate } from '../../i18n';
 import { useSettingsStore } from '../../stores/settings';
 import { cx } from '../m3/cx';
+import { Icon } from '../m3/Icon';
 import { kanaToRomaji } from './romaji';
 import { RubyText } from './RubyText';
 import { VocabItem } from './VocabList';
@@ -289,8 +290,8 @@ function ChunkCardImpl({
       )}
       {showTextbook && (
         <div className="k-chunk-card__row k-chunk-card__textbook">
-          <span className="k-chunk-card__emoji" aria-hidden>
-            📘
+          <span className="k-chunk-card__emoji" aria-hidden="true">
+            <Icon name="menuBook" size={15} />
           </span>
           <span className="k-chunk-card__row-label">{t('breakdown.textbook')}</span>
           <span className="k-chunk-card__row-value" lang="ja">
@@ -300,8 +301,8 @@ function ChunkCardImpl({
       )}
       {evolved && (
         <div className="k-chunk-card__row k-chunk-card__spoken">
-          <span className="k-chunk-card__emoji" aria-hidden>
-            🔥
+          <span className="k-chunk-card__emoji" aria-hidden="true">
+            <Icon name="whatshot" size={15} />
           </span>
           <div className="k-chunk-card__spoken-head">
             <span className="k-chunk-card__row-label">
@@ -338,8 +339,11 @@ function ChunkCardImpl({
             return (
               <div key={g.id} className="k-chunk-card__grammar-item" data-testid={`chunk-grammar-${g.id}`}>
                 <span className="k-chunk-card__evo-tag k-chunk-card__evo-tag--grammar" lang="ja">
-                  📐 {g.pattern}
-                  {g.jlpt ? ` · ${g.jlpt}` : ''}
+                  <Icon name="squareFoot" size={13} />
+                  <span>
+                    {g.pattern}
+                    {g.jlpt ? ` · ${g.jlpt}` : ''}
+                  </span>
                 </span>
                 {grammarText && <span className="k-chunk-card__grammar-meaning">{grammarText}</span>}
               </div>
@@ -352,14 +356,20 @@ function ChunkCardImpl({
                 data-testid={`chunk-grammar-pattern-${chunk.id}`}
                 lang="ja"
               >
-                📐 {patternTrimmed}
+                <Icon name="squareFoot" size={13} />
+                <span>{patternTrimmed}</span>
               </span>
             </div>
           )}
         </div>
       )}
       <p className="k-chunk-card__meaning">{chunk.meaning}</p>
-      {chunk.nuance && <p className="k-chunk-card__nuance">💡 {chunk.nuance}</p>}
+      {chunk.nuance && (
+        <p className="k-chunk-card__nuance">
+          <Icon name="lightbulb" size={15} className="k-chunk-card__nuance-icon" />
+          <span>{chunk.nuance}</span>
+        </p>
+      )}
       {chunk.alignment === 'unaligned' && <p className="k-chunk-card__warn">{t('breakdown.unaligned')}</p>}
       {active && orderedVocab.length > 0 && (
         <ul className="k-chunk-card__vocab">
