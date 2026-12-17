@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import type { DownloadRequest } from '@kotori/core';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import type { DownloadRequest, JimakuFile } from '@kotori/core';
 import { HostProvider } from '../../host/HostContext';
 import { createMockPlatformHost, type MockPlatformHost } from '../../host/mock-host';
 import { useSettingsStore } from '../../stores/settings';
@@ -64,6 +64,80 @@ describe('JimakuSearch', () => {
 
     fireEvent.click(screen.getByRole('button', { name: '仅 ASS' }));
     expect(screen.getAllByRole('button', { name: '下载' })).toHaveLength(7);
+    await host.dispose();
+  });
+
+  it('discards stale out-of-order subtitle file lists when rapidly switching Jimaku entries', async () => {
+    const host = createMockPlatformHost({ latencyMs: 0, settings: { anime: { jimakuApiKey: 'jk' } } });
+    await useSettingsStore.getState().load(host);
+
+    let resolveA!: (files: readonly JimakuFile[]) => void;
+    let resolveB!: (files: readonly JimakuFile[]) => void;
+    const promiseA = new Promise<readonly JimakuFile[]>((res) => {
+      resolveA = res;
+    });
+    const promiseB = new Promise<readonly JimakuFile[]>((res) => {
+      resolveB = res;
+    });
+
+    const listSpy = vi.spyOn(host.downloads, 'listJimakuFiles').mockImplementation((id) => {
+      if (id === 4242) return promiseA;
+      return promiseB;
+    });
+
+    mount(host, <JimakuSearch />);
+    fireEvent.click(screen.getByRole('button', { name: '搜索' }));
+    const entryA = await screen.findByRole('button', { name: /ことりの約束/ });
+
+    // Open Entry A, then before it finishes click Back and open Entry B.
+    fireEvent.click(entryA);
+    expect(listSpy).toHaveBeenCalledWith(4242);
+    fireEvent.click(screen.getByRole('button', { name: '返回' }));
+    expect(screen.getByRole('button', { name: '搜索' })).not.toBeDisabled();
+
+    const cards = Array.from(document.querySelectorAll<HTMLButtonElement>('.k-dl-media-card'));
+    const entryB = cards.find((c) => !c.textContent?.includes('ことりの約束'))!;
+    expect(entryB).toBeTruthy();
+    fireEvent.click(entryB);
+
+    // Resolve Entry B first.
+    await act(async () => {
+      resolveB([
+        {
+          entryId: 4243,
+          name: 'EntryB_01.ja.ass',
+          url: 'https://jimaku.cc/entry_b_01.ass',
+          sizeBytes: 24_000,
+          lastModifiedAt: 1_700_000_000_000,
+          extension: 'ass',
+          isTextSubtitle: true,
+          episode: 1,
+        },
+      ]);
+      await Promise.resolve();
+    });
+
+    expect(await screen.findByText('EntryB_01.ja.ass')).toBeInTheDocument();
+
+    // Now resolve the slower Entry A response — it MUST NOT overwrite Entry B's files.
+    await act(async () => {
+      resolveA([
+        {
+          entryId: 4242,
+          name: 'EntryA_STALE_01.ja.ass',
+          url: 'https://jimaku.cc/entry_a_stale_01.ass',
+          sizeBytes: 18_000,
+          lastModifiedAt: 1_700_000_000_000,
+          extension: 'ass',
+          isTextSubtitle: true,
+          episode: 1,
+        },
+      ]);
+      await Promise.resolve();
+    });
+
+    expect(screen.getByText('EntryB_01.ja.ass')).toBeInTheDocument();
+    expect(screen.queryByText('EntryA_STALE_01.ja.ass')).toBeNull();
     await host.dispose();
   });
 });

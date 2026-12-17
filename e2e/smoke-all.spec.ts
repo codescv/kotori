@@ -182,6 +182,47 @@ test.describe('@resource-hub Resource Hub', () => {
       }
     });
   }
+
+  test('rapidly switching Nyaa series keeps active series torrents consistent across light & dark', async ({
+    browser,
+    baseURL,
+  }) => {
+    const { context, page, errors } = await openPresetPage(browser, 'desktop', '/?tab=downloads&latency=120', baseURL);
+    try {
+      const tabs = page.locator('[role="tablist"] [role="tab"]');
+      await tabs.nth(1).click();
+      await expect(page.getByTestId('downloads-tabpanel')).toHaveAttribute('data-active-tab', 'anime');
+
+      const seriesCards = page.getByTestId('anime-series-card');
+      await expect(seriesCards.first()).toBeVisible();
+      const cardA = seriesCards.filter({ hasText: 'ぼっち・ざ・ろっく！' }).first();
+      const cardB = seriesCards.filter({ hasText: '葬送のフリーレン' }).first();
+
+      // Open Series A while its requests are still in flight (latency=120 -> 360ms), immediately go Back, then open Series B.
+      await cardA.click();
+      await expect(page.getByTestId('series-detail-banner')).toContainText('ぼっち・ざ・ろっく！');
+      await page.getByTestId('back-to-series-list').click();
+      await cardB.click();
+
+      await expect(page.getByTestId('series-detail-banner')).toContainText('葬送のフリーレン');
+      await expect(page.getByTestId('nyaa-result').first()).toBeVisible({ timeout: 10_000 });
+      // Wait longer than Series A's in-flight delay to verify no stale overwrite lands later.
+      await page.waitForTimeout(500);
+
+      await expect(page.getByTestId('series-detail-banner')).toContainText('葬送のフリーレン');
+      const resultTexts = await page.getByTestId('nyaa-result').allTextContents();
+      expect(resultTexts.length).toBeGreaterThan(0);
+      expect(resultTexts.every((text) => !/Bocchi the Rock!|孤独摇滚|ぼっち・ざ・ろっく/i.test(text))).toBe(true);
+
+      await page.emulateMedia({ colorScheme: 'dark' });
+      await assertNoHorizontalOverflow(page, 'resource-hub rapid-switch dark');
+      await page.emulateMedia({ colorScheme: 'light' });
+      await assertNoHorizontalOverflow(page, 'resource-hub rapid-switch light');
+      errors.assertZeroErrors('resource-hub rapid-switch');
+    } finally {
+      await context.close();
+    }
+  });
 });
 
 test.describe('@navigation-and-settings Navigation & Settings', () => {

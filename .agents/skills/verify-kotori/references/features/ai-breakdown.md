@@ -5,6 +5,7 @@ watches:
   - packages/ui/src/components/m3/Sheet.tsx
   - packages/ui/src/stores/breakdown.ts
   - packages/ui/src/stores/dict.ts
+  - packages/ui/src/lib/clipboard.ts
   - packages/ui/src/lib/explanation.ts
   - packages/ui/src/lib/tts.ts
   - e2e/ai-breakdown.spec.ts
@@ -18,7 +19,7 @@ watches:
 
 ## Selectors (`data-testid`)
 - Root & loading: `data-testid="ai-breakdown-panel"`, `data-testid="breakdown-loading"`, `data-testid="breakdown-sentence"`, `data-testid="breakdown-bubble-crop"`.
-- Sentence meta & audio: `data-testid="breakdown-translation-row"`, `data-testid="breakdown-omitted"`, `data-testid="breakdown-dialogue-relation"`, `data-testid="breakdown-cultural-note"`, `data-testid="breakdown-degraded"`, `data-testid="breakdown-degraded-regenerate"`, `data-testid="breakdown-replay-audio"`, `data-testid="breakdown-slow-audio"`, `data-testid="breakdown-shadow-audio"`, `data-testid="breakdown-tts-sentence"`.
+- Sentence meta & audio: `data-testid="breakdown-translation-row"`, `data-testid="breakdown-omitted"`, `data-testid="breakdown-dialogue-relation"`, `data-testid="breakdown-cultural-note"`, `data-testid="breakdown-degraded"`, `data-testid="breakdown-degraded-regenerate"`, `data-testid="breakdown-replay-audio"`, `data-testid="breakdown-slow-audio"`, `data-testid="breakdown-shadow-audio"`, `data-testid="breakdown-tts-sentence"`, `data-testid="breakdown-copy-sentence"`.
 - Chunks, grammar & vocab: `data-testid="chunk-<id>"`, `data-testid="chunk-reading-<id>"`, `data-testid="chunk-grammar-<id>"`, `data-testid="chunk-vocab-chip-<id>"`, `data-testid="breakdown-orphan-vocab"`, `data-testid="pitch-downstep"`, `data-testid="vocab-uncertain-candidates"`, `data-testid="vocab-candidate-list"`.
 - Follow-up: `data-testid="msg-<role>"`, `data-testid="msg-streaming"`.
 
@@ -36,6 +37,7 @@ watches:
 - Spoken evolution callouts (`.k-chunk-card__spoken`) constrain content to `minmax(0, 1fr)` with zero horizontal overflow/scrollbar and display optional `formality` as a labeled `role="meter"` `.k-formality` pill inside `.k-chunk-card__spoken-head` above the wrapped derivation text.
 - Active chunk highlights (`.k-glyph.is-hl`) in `breakdown-sentence`, `overlay-cue`, and transcript rows render as one continuous capsule with uniform fill, shared outer hairline border, and horizontal start/end spacing; a focused sub-word (`.k-glyph.is-hl.is-focus`) uses only a lightweight underline without splitting the fill or introducing interior rounded corners (standalone `.k-glyph.is-focus:not(.is-hl)` stays pill-highlighted while loading).
 - All breakdown UI chrome (audio/slow/shadow/TTS pills, textbook/spoken/grammar/nuance rows, dialogue relation, cultural note, bubble crop hints, dictionary group headings, and vocab TTS controls) renders uniform monochrome flat SVG icons (`<Icon />`) with zero color emojis.
+- Clicking `breakdown-copy-sentence` copies the original sentence via `navigator.clipboard.writeText` with an automatic `execCommand('copy')` fallback when clipboard permissions are restricted, updates `data-copy-state` (`copied` / `failed`) + button icon briefly, and surfaces a confirmation or error snackbar toast.
 
 ## Gotchas
 - In `Player` (desktop expanded), closing breakdown via `Escape` switches the `SideSheet` tab back to `transcript` (the `SideSheet` itself stays docked); in `MangaReader` and mobile `BottomSheet`, `Escape` dismisses the breakdown sheet completely.

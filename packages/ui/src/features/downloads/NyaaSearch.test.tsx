@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import type { DownloadRequest } from '@kotori/core';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import type { DownloadRequest, JimakuEntry, JimakuFile, NyaaTorrentItem } from '@kotori/core';
 import { HostProvider } from '../../host/HostContext';
 import { createMockPlatformHost, type MockPlatformHost } from '../../host/mock-host';
 import { NyaaSearch } from './NyaaSearch';
@@ -186,5 +186,134 @@ describe('NyaaSearch', () => {
     expect(screen.queryByRole('button', { name: '下载' })).not.toBeInTheDocument();
     fireEvent.click(screen.getAllByRole('button', { name: '用外部应用打开磁力链接' })[0] as HTMLElement);
     expect(open).toHaveBeenCalledWith(expect.stringMatching(/^magnet:\?xt=urn:btih:/));
+  });
+
+  it('discards stale out-of-order torrent and Jimaku responses when rapidly switching series', async () => {
+    const host = setup({ settings: { anime: { jimakuApiKey: 'jk' } } });
+
+    interface Deferred<T> {
+      promise: Promise<T>;
+      resolve: (value: T) => void;
+      reject: (err: unknown) => void;
+    }
+    const deferred = <T,>(): Deferred<T> => {
+      let resolve!: (value: T) => void;
+      let reject!: (err: unknown) => void;
+      const promise = new Promise<T>((res, rej) => {
+        resolve = res;
+        reject = rej;
+      });
+      return { promise, resolve, reject };
+    };
+
+    const makeItem = (title: string, hashChar: string): NyaaTorrentItem => ({
+      title,
+      infoHash: hashChar.repeat(40),
+      magnet: `magnet:?xt=urn:btih:${hashChar.repeat(40)}`,
+      torrentUrl: `https://nyaa.si/download/${hashChar}.torrent`,
+      pageUrl: `https://nyaa.si/view/${hashChar}`,
+      categoryId: '1_2',
+      sizeText: '1.2 GiB',
+      sizeBytes: 1_200_000_000,
+      seeders: 120,
+      leechers: 4,
+      downloads: 500,
+      publishedAt: 1_700_000_000_000,
+      trusted: true,
+      remake: false,
+      parsedName: { raw: title, title, episode: 1, isBatch: false },
+    });
+
+    const slowNyaaA: Deferred<readonly NyaaTorrentItem[]>[] = [];
+    const fastNyaaB: Deferred<readonly NyaaTorrentItem[]>[] = [];
+    vi.spyOn(host.downloads, 'searchNyaa').mockImplementation((q) => {
+      const d = deferred<readonly NyaaTorrentItem[]>();
+      if (/bocchi|ぼっち/i.test(q.query)) slowNyaaA.push(d);
+      else fastNyaaB.push(d);
+      return d.promise;
+    });
+
+    const slowJimakuA = deferred<readonly JimakuEntry[]>();
+    const fastJimakuB = deferred<readonly JimakuEntry[]>();
+    vi.spyOn(host.downloads, 'searchJimaku').mockImplementation((q) => {
+      if (q.anilistId === 130003) return slowJimakuA.promise;
+      return fastJimakuB.promise;
+    });
+
+    const slowFilesA = deferred<readonly JimakuFile[]>();
+    const fastFilesB = deferred<readonly JimakuFile[]>();
+    vi.spyOn(host.downloads, 'listJimakuFiles').mockImplementation((id) =>
+      id === 1001 ? slowFilesA.promise : fastFilesB.promise,
+    );
+
+    const cardA = screen.getAllByTestId('anime-series-card').find((c) => c.textContent?.includes('ぼっち・ざ・ろっく！'))!;
+
+    // 1. Open Series A (requests remain pending), then immediately return to list.
+    fireEvent.click(cardA);
+    expect(screen.getByTestId('series-detail-banner')).toHaveTextContent('ぼっち・ざ・ろっく！');
+    fireEvent.click(screen.getByTestId('back-to-series-list'));
+    // Leaving Stage 2 clears loading so Stage 1 search stays usable.
+    expect(screen.getByRole('button', { name: '搜索' })).not.toBeDisabled();
+
+    // 2. Open Series B (re-queried from the newly mounted Stage 1 list) and resolve B's torrents + Jimaku files first.
+    const cardB = screen.getAllByTestId('anime-series-card').find((c) => c.textContent?.includes('葬送のフリーレン'))!;
+    fireEvent.click(cardB);
+    expect(screen.getByTestId('series-detail-banner')).toHaveTextContent('葬送のフリーレン');
+    expect(fastNyaaB.length).toBeGreaterThan(0);
+
+    const flags = { anime: true, unverified: false, external: false, movie: false, adult: false } as const;
+    await act(async () => {
+      for (const d of fastNyaaB) d.resolve([makeItem('[SubsPlease] Frieren - 01 (1080p).mkv', 'b')]);
+      fastJimakuB.resolve([{ id: 2002, name: 'Sousou no Frieren', japaneseName: '葬送のフリーレン', flags }]);
+      await Promise.resolve();
+      fastFilesB.resolve([
+        {
+          entryId: 2002,
+          name: 'Frieren_01.ja.ass',
+          url: 'https://jimaku.cc/frieren_01.ass',
+          sizeBytes: 42_000,
+          lastModifiedAt: 1_700_000_000_000,
+          extension: 'ass',
+          isTextSubtitle: true,
+          episode: 1,
+        },
+      ]);
+      await Promise.resolve();
+    });
+
+    await waitFor(() => expect(screen.getAllByTestId('nyaa-result')).toHaveLength(1));
+    expect(screen.getAllByTestId('nyaa-result')[0]).toHaveTextContent('[SubsPlease] Frieren - 01');
+
+    // 3. Now let the slower Series A responses arrive late — they MUST be discarded.
+    await act(async () => {
+      for (const d of slowNyaaA) d.resolve([makeItem('[Judas] Bocchi the Rock! (STALE)', 'a')]);
+      slowJimakuA.resolve([{ id: 1001, name: 'Bocchi the Rock!', japaneseName: 'ぼっち・ざ・ろっく！', flags }]);
+      await Promise.resolve();
+      slowFilesA.resolve([
+        {
+          entryId: 1001,
+          name: 'Bocchi_01_STALE.ja.ass',
+          url: 'https://jimaku.cc/bocchi_01.ass',
+          sizeBytes: 31_000,
+          lastModifiedAt: 1_700_000_000_000,
+          extension: 'ass',
+          isTextSubtitle: true,
+          episode: 1,
+        },
+      ]);
+      await Promise.resolve();
+    });
+
+    expect(screen.getByTestId('series-detail-banner')).toHaveTextContent('葬送のフリーレン');
+    expect(screen.getAllByTestId('nyaa-result')).toHaveLength(1);
+    expect(screen.getAllByTestId('nyaa-result')[0]).toHaveTextContent('[SubsPlease] Frieren - 01');
+    expect(screen.queryByText(/Bocchi the Rock! \(STALE\)/)).toBeNull();
+
+    // Switch to integrated Jimaku Subtitles tab and confirm only Series B's subtitle is displayed.
+    fireEvent.click(screen.getByRole('button', { name: /日语字幕 Jimaku/ }));
+    const subFiles = await screen.findAllByTestId('series-jimaku-file');
+    expect(subFiles).toHaveLength(1);
+    expect(subFiles[0]).toHaveTextContent('Frieren_01.ja.ass');
+    expect(screen.queryByText(/Bocchi_01_STALE/)).toBeNull();
   });
 });

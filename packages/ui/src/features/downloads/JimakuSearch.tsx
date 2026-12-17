@@ -3,7 +3,7 @@
  * → files → download. A missing API key surfaces a call-to-action that jumps
  * to the settings page.
  */
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { compareNatural, type JimakuEntry, type JimakuFile } from '@kotori/core';
 import { Button } from '../../components/m3/Button';
 import { Chip } from '../../components/m3/Chip';
@@ -42,10 +42,31 @@ export function JimakuSearch() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<{ message: string; auth: boolean } | undefined>();
 
+  const mountedRef = useRef(true);
+  const requestSeqRef = useRef(0);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  const isCurrent = (seq: number): boolean => mountedRef.current && seq === requestSeqRef.current;
+
+  const exitEntry = (): void => {
+    requestSeqRef.current += 1;
+    setEntry(undefined);
+    setFiles(undefined);
+    setFileExtFilter('all');
+    setLoading(false);
+    setError(undefined);
+  };
+
   useBackInterceptor(
     () => {
       if (entry) {
-        setEntry(undefined);
+        exitEntry();
         return true;
       }
       return false;
@@ -105,28 +126,34 @@ export function JimakuSearch() {
   }, [entries]);
 
   const run = async <T,>(fn: () => Promise<T>): Promise<T | undefined> => {
+    const seq = ++requestSeqRef.current;
     setLoading(true);
     setError(undefined);
     try {
-      return await fn();
+      const result = await fn();
+      return isCurrent(seq) ? result : undefined;
     } catch (e) {
+      if (!isCurrent(seq)) return undefined;
       const code = (e as { code?: unknown } | null)?.code;
       setError({ message: e instanceof Error ? e.message : String(e), auth: code === 'ai-auth' });
       return undefined;
     } finally {
-      setLoading(false);
-    };
+      if (isCurrent(seq)) setLoading(false);
+    }
   };
 
   const search = async (): Promise<void> => {
     setEntry(undefined);
     setFiles(undefined);
+    setFileExtFilter('all');
     const r = await run(() => host.downloads.searchJimaku({ query: query.trim() }));
     if (r) setEntries(r);
   };
 
   const openEntry = async (e: JimakuEntry): Promise<void> => {
     setEntry(e);
+    setFiles(undefined);
+    setFileExtFilter('all');
     const r = await run(() => host.downloads.listJimakuFiles(e.id));
     if (r) setFiles(r);
   };
@@ -175,7 +202,7 @@ export function JimakuSearch() {
       {entry ? (
         <div className="k-stack">
           <div className="k-row">
-            <Button variant="text" icon="back" onClick={() => setEntry(undefined)}>
+            <Button variant="text" icon="back" onClick={exitEntry}>
               {t('common.back')}
             </Button>
             <h3 className="k-title-medium">

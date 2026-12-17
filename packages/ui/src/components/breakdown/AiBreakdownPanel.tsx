@@ -22,6 +22,8 @@ import { useHost } from '../../host/HostContext';
 import { useT, type Translate } from '../../i18n';
 import { useBreakdownStore, type BubbleCropPreview } from '../../stores/breakdown';
 import { useSettingsStore } from '../../stores/settings';
+import { showSnackbar } from '../../stores/snackbar';
+import { copyTextToClipboard } from '../../lib/clipboard';
 import { grammarForChunk, orphanGrammar, partitionVocabByChunk } from '../../lib/explanation';
 import { speakJapanese } from '../../lib/tts';
 import { AssistantAvatar } from '../AssistantAvatar';
@@ -176,7 +178,42 @@ export function AiBreakdownPanel({
   }, [focusCharIndex, sel.focusWordSpan, explanation.sentence, explanation.ruby]);
   const persona = useSettingsStore((s) => s.settings.ai.persona);
   const personaName = persona?.name?.trim();
-  const copy = useCallback(() => void navigator.clipboard?.writeText(explanation.sentence).catch(() => {}), [explanation.sentence]);
+  const [copyState, setCopyState] = useState<'idle' | 'copied' | 'failed'>('idle');
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const copySeqRef = useRef(0);
+  const mountedRef = useRef(true);
+  const clearCopyTimer = useCallback(() => {
+    if (copyTimerRef.current !== null) {
+      clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = null;
+    }
+  }, []);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      clearCopyTimer();
+    };
+  }, [clearCopyTimer]);
+  useEffect(() => {
+    copySeqRef.current += 1;
+    clearCopyTimer();
+    setCopyState('idle');
+  }, [explanation.id, clearCopyTimer]);
+  const copy = useCallback(() => {
+    const seq = ++copySeqRef.current;
+    void copyTextToClipboard(explanation.sentence).then((ok) => {
+      if (!mountedRef.current || seq !== copySeqRef.current) return;
+      clearCopyTimer();
+      setCopyState(ok ? 'copied' : 'failed');
+      showSnackbar(ok ? t('breakdown.copied') : t('breakdown.copyFailed'), ok ? undefined : { tone: 'error' });
+      copyTimerRef.current = setTimeout(() => {
+        if (!mountedRef.current || seq !== copySeqRef.current) return;
+        copyTimerRef.current = null;
+        setCopyState('idle');
+      }, 2000);
+    });
+  }, [explanation.sentence, clearCopyTimer, t]);
   const speak = useCallback(() => void speakJapanese(explanation.sentence), [explanation.sentence]);
 
   // Horizontal chunkSwipe touch gesture (respects 24px viewport edges & interactive exclusions).
@@ -417,7 +454,25 @@ export function AiBreakdownPanel({
               <span>{t('breakdown.tts.label')}</span>
             </button>
           )}
-          <IconButton icon="file" size="small" label={t('breakdown.copy')} onClick={copy} />
+          <IconButton
+            icon={copyState === 'copied' ? 'check' : copyState === 'failed' ? 'error' : 'copy'}
+            size="small"
+            label={
+              copyState === 'copied'
+                ? t('breakdown.copied')
+                : copyState === 'failed'
+                  ? t('breakdown.copyFailed')
+                  : t('breakdown.copy')
+            }
+            className={cx(
+              'k-breakdown__copy-btn',
+              copyState === 'copied' && 'is-copied',
+              copyState === 'failed' && 'is-copy-failed',
+            )}
+            data-testid="breakdown-copy-sentence"
+            data-copy-state={copyState}
+            onClick={copy}
+          />
           {onRegenerate && <IconButton icon="refresh" size="small" label={t('breakdown.regenerate')} onClick={onRegenerate} />}
         </div>
         <div className="k-breakdown__translation-row" data-testid="breakdown-translation-row">

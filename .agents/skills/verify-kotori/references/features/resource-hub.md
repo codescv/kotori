@@ -28,6 +28,7 @@ watches:
 - In `NyaaSearch`, switching modes in `nyaa-mode-bar` (`role="radiogroup"`) dynamically updates the search input label between anime discovery and direct torrent search prompts and toggles `nyaa-series-sort-bar`.
 - On compact viewports, Nyaa collapses category/sort chips behind `nyaa-filters-toggle` (`aria-expanded`); expanding reveals `nyaa-category-row` and `nyaa-sort-row`.
 - In `MokuroCatalogBrowser`, already-owned series display `mokuro-series-owned` on the series card; matching owned volumes show `mokuro-open-library`, and multi-volume unowned series show `mokuro-download-all`.
+- In `NyaaSearch` and `JimakuSearch`, rapidly switching series/entries or returning to the list discards stale out-of-order async responses (torrents, Jimaku subtitles, and errors) so slow prior requests never overwrite the active selection.
 - Zero horizontal overflow across desktop, mobile (`390×844`), and sidecar (`480×800`) viewports on all four sub-tabs.
 
 ## Gotchas

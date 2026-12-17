@@ -10,6 +10,7 @@ import { CANNED_SPECS, explanationFor } from '../../host/mock/explanations';
 import { createTranslator } from '../../i18n';
 import { partitionVocabByChunk } from '../../lib/explanation';
 import { useSettingsStore } from '../../stores/settings';
+import { useSnackbarStore } from '../../stores/snackbar';
 import { glyphAt, resetStores } from '../../test/utils';
 import { AiBreakdownPanel } from './AiBreakdownPanel';
 import { computeAlignedChunkScrollTop } from './ChunkCard';
@@ -344,6 +345,60 @@ describe('AiBreakdownPanel – bidirectional chunk highlight', () => {
     const ttsBtn = screen.getByTestId('breakdown-tts-sentence');
     expect(ttsBtn).toHaveTextContent('朗读');
     expect(ttsBtn.querySelector('svg.k-icon')).not.toBeNull();
+  });
+
+  it('copy sentence shows copied icon state + snackbar, falls back to execCommand when restricted, and surfaces error on total failure', async () => {
+    const originalClipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+    const originalExecCommand = Object.getOwnPropertyDescriptor(document, 'execCommand');
+    try {
+      // 1. Primary clipboard API succeeds
+      const writeText = vi.fn().mockResolvedValue(undefined);
+      Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+      render(<Harness explanation={EXPL} />);
+
+      const copyBtn = screen.getByTestId('breakdown-copy-sentence');
+      expect(copyBtn).toHaveAttribute('data-copy-state', 'idle');
+      await act(async () => {
+        fireEvent.click(copyBtn);
+        await Promise.resolve();
+      });
+      expect(writeText).toHaveBeenCalledWith(EXPL.sentence);
+      expect(copyBtn).toHaveAttribute('data-copy-state', 'copied');
+      expect(copyBtn).toHaveAttribute('aria-label', '已复制原句');
+      expect(useSnackbarStore.getState().queue.at(-1)).toMatchObject({ text: '已复制原句', tone: 'info' });
+
+      // 2. Clipboard API rejects -> falls back to execCommand('copy') and succeeds
+      useSnackbarStore.getState().reset();
+      writeText.mockRejectedValueOnce(new DOMException('Restricted', 'NotAllowedError'));
+      const execCommand = vi.fn(() => true);
+      Object.defineProperty(document, 'execCommand', { configurable: true, value: execCommand });
+
+      await act(async () => {
+        fireEvent.click(copyBtn);
+        await Promise.resolve();
+      });
+      expect(execCommand).toHaveBeenCalledWith('copy');
+      expect(copyBtn).toHaveAttribute('data-copy-state', 'copied');
+      expect(useSnackbarStore.getState().queue.at(-1)).toMatchObject({ text: '已复制原句', tone: 'info' });
+
+      // 3. Both Clipboard API and execCommand fail -> shows failed icon state + error snackbar
+      useSnackbarStore.getState().reset();
+      writeText.mockRejectedValueOnce(new DOMException('Denied', 'NotAllowedError'));
+      execCommand.mockReturnValueOnce(false);
+
+      await act(async () => {
+        fireEvent.click(copyBtn);
+        await Promise.resolve();
+      });
+      expect(copyBtn).toHaveAttribute('data-copy-state', 'failed');
+      expect(copyBtn).toHaveAttribute('aria-label', '复制失败，请手动复制');
+      expect(useSnackbarStore.getState().queue.at(-1)).toMatchObject({ text: '复制失败，请手动复制', tone: 'error' });
+    } finally {
+      if (originalClipboard) Object.defineProperty(navigator, 'clipboard', originalClipboard);
+      else Reflect.deleteProperty(navigator, 'clipboard');
+      if (originalExecCommand) Object.defineProperty(document, 'execCommand', originalExecCommand);
+      else Reflect.deleteProperty(document, 'execCommand');
+    }
   });
 });
 

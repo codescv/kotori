@@ -11,7 +11,7 @@
  *    subtitles in the same view.
  *  - Also supports toggling to Direct Nyaa Torrent Search (`直接搜种子`) at any time.
  */
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   mergeNyaaItems,
   sortNyaaItems,
@@ -143,10 +143,37 @@ export function NyaaSearch() {
     pager: detailPager,
   });
 
+  // Monotonic request guards so slow/stale responses from previous series, queries, or modes never overwrite current UI state.
+  const mountedRef = useRef(true);
+  const torrentReqRef = useRef(0);
+  const jimakuReqRef = useRef(0);
+  const seriesReqRef = useRef(0);
+  const directAniReqRef = useRef(0);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  const exitSeriesDetail = (): void => {
+    torrentReqRef.current += 1;
+    jimakuReqRef.current += 1;
+    setSelectedSeries(undefined);
+    setResults(undefined);
+    setError(undefined);
+    setLoading(false);
+    setJimakuEntry(undefined);
+    setJimakuFiles([]);
+    setJimakuError(undefined);
+    setJimakuLoading(false);
+  };
+
   useBackInterceptor(
     () => {
       if (selectedSeries) {
-        setSelectedSeries(undefined);
+        exitSeriesDetail();
         return true;
       }
       return false;
@@ -174,13 +201,12 @@ export function NyaaSearch() {
 
   // Load trending anime series on mount
   useEffect(() => {
-    let cancelled = false;
-    void fetchAniListTrending(12).then((items) => {
-      if (!cancelled) setSeriesList(items);
-    });
-    return () => {
-      cancelled = true;
-    };
+    const reqId = ++seriesReqRef.current;
+    void fetchAniListTrending(12)
+      .then((items) => {
+        if (mountedRef.current && reqId === seriesReqRef.current) setSeriesList(items);
+      })
+      .catch(() => {});
   }, []);
 
   /** Run Nyaa search for a series (multi-alias or single alias) or direct query. */
@@ -191,7 +217,12 @@ export function NyaaSearch() {
     s: Sort = sort,
   ): Promise<void> => {
     const validQueries = queries.map((q) => q.trim()).filter((q) => q.length > 0);
-    if (validQueries.length === 0) return;
+    if (validQueries.length === 0) {
+      torrentReqRef.current += 1;
+      setLoading(false);
+      return;
+    }
+    const reqId = ++torrentReqRef.current;
     setLoading(true);
     setError(undefined);
     try {
@@ -205,16 +236,19 @@ export function NyaaSearch() {
           }),
         ),
       );
+      if (!mountedRef.current || reqId !== torrentReqRef.current) return;
       setResults(mergeNyaaItems(lists, s));
     } catch (e) {
+      if (!mountedRef.current || reqId !== torrentReqRef.current) return;
       setError(e instanceof Error ? e.message : String(e));
     } finally {
-      setLoading(false);
+      if (mountedRef.current && reqId === torrentReqRef.current) setLoading(false);
     }
   };
 
   /** Load matching Jimaku / AJATT Japanese subtitles for the selected series. */
   const loadSeriesJimaku = async (series: AniListMediaInfo): Promise<void> => {
+    const reqId = ++jimakuReqRef.current;
     setJimakuLoading(true);
     setJimakuError(undefined);
     setJimakuEntry(undefined);
@@ -227,18 +261,22 @@ export function NyaaSearch() {
         anilistId: series.id,
         query: combinedQuery || (series.romajiTitle ?? series.nativeTitle ?? ''),
       });
+      if (!mountedRef.current || reqId !== jimakuReqRef.current) return;
       if (entries.length === 0 && series.romajiTitle) {
         entries = await host.downloads.searchJimaku({ query: series.romajiTitle });
+        if (!mountedRef.current || reqId !== jimakuReqRef.current) return;
       }
       const first = entries[0];
       if (!first) return;
       setJimakuEntry(first);
       const files = await host.downloads.listJimakuFiles(first.id);
+      if (!mountedRef.current || reqId !== jimakuReqRef.current) return;
       setJimakuFiles(files);
     } catch (e) {
+      if (!mountedRef.current || reqId !== jimakuReqRef.current) return;
       setJimakuError(e instanceof Error ? e.message : String(e));
     } finally {
-      setJimakuLoading(false);
+      if (mountedRef.current && reqId === jimakuReqRef.current) setJimakuLoading(false);
     }
   };
 
@@ -249,6 +287,8 @@ export function NyaaSearch() {
     setDetailTab('torrents');
     setActiveAlias('__auto__');
     setKeywordFilter('');
+    setResults(undefined);
+    setError(undefined);
     const queries = buildNyaaQueriesForMedia(series);
     void loadSeriesJimaku(series);
     await fetchTorrentsForQueries(
@@ -263,27 +303,45 @@ export function NyaaSearch() {
   const handleSearchSubmit = async (): Promise<void> => {
     const q = query.trim();
     if (searchMode === 'direct') {
+      jimakuReqRef.current += 1;
       setSelectedSeries(undefined);
-      void fetchAniListBySearch(q).then((info) => setDirectAniInfo(info));
+      setJimakuEntry(undefined);
+      setJimakuFiles([]);
+      setJimakuError(undefined);
+      setJimakuLoading(false);
+      setDirectAniInfo(undefined);
+      const aniReqId = ++directAniReqRef.current;
+      if (q) {
+        void fetchAniListBySearch(q)
+          .then((info) => {
+            if (mountedRef.current && aniReqId === directAniReqRef.current) setDirectAniInfo(info);
+          })
+          .catch(() => {});
+      }
       await fetchTorrentsForQueries([q], category, filter, sort);
       return;
     }
-    setSelectedSeries(undefined);
+    exitSeriesDetail();
+    const reqId = ++seriesReqRef.current;
     setSeriesLoading(true);
     setError(undefined);
     try {
       if (!q) {
         setHasSearchedSeries(false);
-        setSeriesList(await fetchAniListTrending(12));
+        const trending = await fetchAniListTrending(12);
+        if (!mountedRef.current || reqId !== seriesReqRef.current) return;
+        setSeriesList(trending);
       } else {
         setHasSearchedSeries(true);
         const found = await searchAniListMediaList(q, 14);
+        if (!mountedRef.current || reqId !== seriesReqRef.current) return;
         setSeriesList(found);
       }
     } catch (e) {
+      if (!mountedRef.current || reqId !== seriesReqRef.current) return;
       setError(e instanceof Error ? e.message : String(e));
     } finally {
-      setSeriesLoading(false);
+      if (mountedRef.current && reqId === seriesReqRef.current) setSeriesLoading(false);
     }
   };
 
@@ -424,12 +482,23 @@ export function NyaaSearch() {
   const switchSearchMode = (mode: SearchMode): void => {
     setSearchMode(mode);
     if (mode === 'direct') {
-      setSelectedSeries(undefined);
+      exitSeriesDetail();
+      setDirectAniInfo(undefined);
       const q = query.trim();
       if (q) {
-        void fetchAniListBySearch(q).then((info) => setDirectAniInfo(info));
+        const aniReqId = ++directAniReqRef.current;
+        void fetchAniListBySearch(q)
+          .then((info) => {
+            if (mountedRef.current && aniReqId === directAniReqRef.current) setDirectAniInfo(info);
+          })
+          .catch(() => {});
         void fetchTorrentsForQueries([q], category, filter, sort);
       }
+    } else {
+      torrentReqRef.current += 1;
+      directAniReqRef.current += 1;
+      setLoading(false);
+      setError(undefined);
     }
   };
 
@@ -871,7 +940,7 @@ export function NyaaSearch() {
               variant="text"
               icon="back"
               data-testid="back-to-series-list"
-              onClick={() => setSelectedSeries(undefined)}
+              onClick={exitSeriesDetail}
             >
               {t('downloads.nyaa.backToSeries')}
             </Button>

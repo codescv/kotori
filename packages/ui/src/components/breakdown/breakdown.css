@@ -95,6 +95,16 @@
 }
 @keyframes k-shadow-pulse { 50% { opacity: 0.7; } }
 
+/* Copy sentence button feedback states. */
+.k-breakdown__copy-btn.is-copied {
+  color: var(--md-sys-color-primary);
+  background: color-mix(in srgb, var(--md-sys-color-primary-container) 70%, transparent);
+}
+.k-breakdown__copy-btn.is-copy-failed {
+  color: var(--md-sys-color-error);
+  background: color-mix(in srgb, var(--md-sys-color-error-container) 70%, transparent);
+}
+
 /* Chunk reading line: reading + optional romaji. */
 .k-breakdown .k-chunk-card__reading { display: flex; flex-wrap: wrap; gap: 2px 10px; }
 .k-chunk-card__romaji { font-style: italic; opacity: 0.8; letter-spacing: 0.01em; }

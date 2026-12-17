@@ -151,6 +151,8 @@ export const ja: Messages = {
   'breakdown.fromCache': 'キャッシュ',
   'breakdown.regenerate': '再生成',
   'breakdown.copy': '文をコピー',
+  'breakdown.copied': '文をコピーしました',
+  'breakdown.copyFailed': 'コピーに失敗しました',
   'breakdown.unaligned': '原文の中で位置を特定できませんでした',
   'breakdown.register.polite': '丁寧体',
   'breakdown.register.plain': '普通体',

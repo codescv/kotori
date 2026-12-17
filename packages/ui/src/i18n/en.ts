@@ -151,6 +151,8 @@ export const en: Messages = {
   'breakdown.fromCache': 'Cached',
   'breakdown.regenerate': 'Regenerate',
   'breakdown.copy': 'Copy sentence',
+  'breakdown.copied': 'Sentence copied',
+  'breakdown.copyFailed': 'Could not copy to clipboard',
   'breakdown.unaligned': 'Couldn’t be located in the original sentence',
   'breakdown.register.polite': 'Polite',
   'breakdown.register.plain': 'Plain',

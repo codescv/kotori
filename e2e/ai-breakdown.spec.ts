@@ -351,4 +351,110 @@ test.describe('@ai-breakdown AI Breakdown', () => {
       await context.close();
     }
   });
+
+  test('copy sentence button supports clipboard API, execCommand fallback, and visible success/error feedback across themes and viewports', async ({
+    browser,
+    baseURL,
+  }) => {
+    for (const cfg of [
+      { preset: 'desktop' as const, theme: 'light', label: 'copy desktop light' },
+      { preset: 'mobile' as const, theme: 'dark', label: 'copy mobile dark' },
+    ]) {
+      const { context, page, errors } = await openPresetPage(
+        browser,
+        cfg.preset,
+        `/?episode=series-kotori-ep1&latency=0&theme=${cfg.theme}`,
+        baseURL,
+      );
+      try {
+        // Open breakdown on the rich multi-chunk line
+        const row = page.getByTestId('transcript-row').filter({ hasText: '食べてんじゃねぇよ！' }).first();
+        await expect(row).toBeVisible();
+        await row.locator('.k-transcript__time').click();
+        await page.keyboard.press('Space');
+        await page.getByTestId('overlay-cue').first().locator('.k-glyph').first().click();
+
+        const panel = page.getByTestId('ai-breakdown-panel');
+        await expect(panel).toBeVisible();
+        const copyBtn = page.getByTestId('breakdown-copy-sentence');
+        await expect(copyBtn).toBeVisible();
+        await expect(copyBtn).toHaveAttribute('data-copy-state', 'idle');
+
+        // 1. Primary clipboard API succeeds
+        await page.evaluate(() => {
+          const w = window as unknown as { __copiedTexts?: string[]; __execCalls?: number };
+          w.__copiedTexts = [];
+          w.__execCalls = 0;
+          Object.defineProperty(navigator, 'clipboard', {
+            configurable: true,
+            value: {
+              writeText: async (text: string) => {
+                w.__copiedTexts!.push(text);
+              },
+            },
+          });
+        });
+        await copyBtn.click();
+        await expect(copyBtn).toHaveAttribute('data-copy-state', 'copied');
+        const snackbar = page.locator('.k-snackbar');
+        await expect(snackbar).toBeVisible();
+        await expect(snackbar).toContainText(/Sentence copied|已复制原句|文をコピーしました/);
+        expect(await page.evaluate(() => (window as unknown as { __copiedTexts: string[] }).__copiedTexts)).toEqual([
+          '食べてんじゃねぇよ！',
+        ]);
+        await snackbar.locator('button.k-icon-btn').click();
+        await expect(snackbar).toHaveCount(0);
+
+        // 2. Restricted clipboard API -> falls back to execCommand('copy') and succeeds
+        await page.evaluate(() => {
+          const w = window as unknown as { __execCalls: number; __execText?: string };
+          w.__execCalls = 0;
+          w.__execText = '';
+          Object.defineProperty(navigator, 'clipboard', {
+            configurable: true,
+            value: {
+              writeText: async () => {
+                throw new DOMException('Denied', 'NotAllowedError');
+              },
+            },
+          });
+          document.execCommand = ((cmd: string) => {
+            if (cmd !== 'copy') return false;
+            w.__execCalls += 1;
+            const ta = document.querySelector<HTMLTextAreaElement>('textarea[readonly]');
+            w.__execText = ta?.value ?? '';
+            return true;
+          }) as typeof document.execCommand;
+        });
+        await copyBtn.click();
+        await expect(copyBtn).toHaveAttribute('data-copy-state', 'copied');
+        await expect(snackbar).toBeVisible();
+        await expect(snackbar).toContainText(/Sentence copied|已复制原句|文をコピーしました/);
+        const fallbackInfo = await page.evaluate(() => {
+          const w = window as unknown as { __execCalls: number; __execText: string };
+          return { calls: w.__execCalls, text: w.__execText, leftoverTa: document.querySelector('textarea[readonly]') !== null };
+        });
+        expect(fallbackInfo.calls).toBe(1);
+        expect(fallbackInfo.text).toBe('食べてんじゃねぇよ！');
+        expect(fallbackInfo.leftoverTa).toBe(false);
+        await snackbar.locator('button.k-icon-btn').click();
+        await expect(snackbar).toHaveCount(0);
+
+        // 3. Both clipboard API and execCommand fail -> shows failed state + error snackbar
+        await page.evaluate(() => {
+          document.execCommand = (() => false) as typeof document.execCommand;
+        });
+        await copyBtn.click();
+        await expect(copyBtn).toHaveAttribute('data-copy-state', 'failed');
+        const errSnackbar = page.locator('.k-snackbar.k-snackbar--error');
+        await expect(errSnackbar).toBeVisible();
+        await expect(errSnackbar).toContainText(/Could not copy|复制失败|コピーに失敗/);
+
+        await assertNoHorizontalOverflow(page, cfg.label);
+        errors.assertZeroErrors(cfg.label);
+      } finally {
+        await context.close();
+      }
+    }
+  });
 });

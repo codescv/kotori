@@ -152,6 +152,8 @@ export const zhCN = {
   'breakdown.fromCache': '缓存',
   'breakdown.regenerate': '重新生成',
   'breakdown.copy': '复制句子',
+  'breakdown.copied': '已复制原句',
+  'breakdown.copyFailed': '复制失败，请手动复制',
   'breakdown.unaligned': '未能在原句中定位',
   'breakdown.register.polite': '礼貌体',
   'breakdown.register.plain': '简体',
