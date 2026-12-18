@@ -30,6 +30,7 @@ watches:
 - Clicking any character in `overlay-cue` pauses playback and opens AI breakdown focused on that char index; clicking a transcript timestamp seeks without opening breakdown.
 - ASS karaoke per-character cues merge when `mergeKaraokeCues` is true; comments/drawings never render; long transcripts (`> 80` rows) virtualize cleanly.
 - Compact player decode notice (`.k-player__notice`) shares the `8px + safe-area` horizontal inset of `.k-player__compact-transcript`, and transcript auto-follow aligns scrolled rows to whole-row boundaries below the toolbar divider so no clipped speaker-tag sliver protrudes.
+- `EditSeriesDialog` guards initial and manual AniList searches with a shared monotonic request sequence so slow earlier responses never overwrite newer search results or cleared fallback candidates.
 
 ## Gotchas
 - On compact portrait / sidecar (`480×800`), `Player` mounts `.k-player__compact-transcript` below controls and omits the desktop `SideSheet` (`player-panel-pane` is only in expanded/immersive layouts).
@@ -38,6 +39,7 @@ watches:
 ## Source Anchors
 - `packages/ui/src/features/anime/AnimeLibrary.tsx`
 - `packages/ui/src/features/anime/SeriesDetail.tsx`
+- `packages/ui/src/features/anime/EditSeriesDialog.tsx`
 - `packages/ui/src/features/anime/player/Player.tsx`
 - `packages/ui/src/features/anime/player/PlayerHud.tsx`
 - `packages/ui/src/features/anime/player/SubtitleOverlay.tsx`

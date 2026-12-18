@@ -1,5 +1,5 @@
 /** Dialog for editing series title, cover URL, and AniList association (with search & unlink). */
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { AnimeSeries, AnimeSeriesUpdatePatch } from '@kotori/core';
 import { Button } from '../../components/m3/Button';
 import { cx } from '../../components/m3/cx';
@@ -34,43 +34,66 @@ export function EditSeriesDialog({ open, series, onClose }: EditSeriesDialogProp
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | undefined>();
   const searchIme = useImeCompositionGuard();
+  const mountedRef = useRef(true);
+  const searchSeqRef = useRef(0);
 
   useEffect(() => {
-    if (!open) return;
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  const isCurrentSearch = (seq: number): boolean => mountedRef.current && seq === searchSeqRef.current;
+
+  useEffect(() => {
+    if (!open) {
+      searchSeqRef.current += 1;
+      setSearching(false);
+      return;
+    }
     setEditTitle(series.title);
     setEditCoverUrl(series.coverUrl ?? '');
     setDraftAnilistId(series.anilistId);
     setSearchQuery(series.title);
     setError(undefined);
 
-    let cancelled = false;
+    const seq = ++searchSeqRef.current;
     setSearching(true);
     void searchAniListMediaList(series.title, 5)
       .then((list) => {
-        if (cancelled) return;
+        if (!isCurrentSearch(seq)) return;
         const real = list.filter((c) => c.id < 900000);
         setCandidates(real.length > 0 ? real : FALLBACK_ANIME_CATALOG.slice(0, 4));
       })
+      .catch((e: unknown) => {
+        if (isCurrentSearch(seq)) setError(e instanceof Error ? e.message : String(e));
+      })
       .finally(() => {
-        if (!cancelled) setSearching(false);
+        if (isCurrentSearch(seq)) setSearching(false);
       });
     return () => {
-      cancelled = true;
+      searchSeqRef.current += 1;
     };
   }, [open, series.id, series.title, series.coverUrl, series.anilistId]);
 
   const runSearch = async (): Promise<void> => {
     const q = searchQuery.trim();
+    const seq = ++searchSeqRef.current;
     if (!q) {
+      setSearching(false);
       setCandidates(FALLBACK_ANIME_CATALOG.slice(0, 6));
       return;
     }
     setSearching(true);
     try {
       const list = await searchAniListMediaList(q, 6);
+      if (!isCurrentSearch(seq)) return;
       setCandidates(list.filter((c) => c.id < 900000));
+    } catch (e) {
+      if (isCurrentSearch(seq)) setError(e instanceof Error ? e.message : String(e));
     } finally {
-      setSearching(false);
+      if (isCurrentSearch(seq)) setSearching(false);
     }
   };
 

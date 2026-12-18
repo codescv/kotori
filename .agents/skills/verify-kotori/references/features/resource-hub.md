@@ -29,6 +29,7 @@ watches:
 - On compact viewports, Nyaa collapses category/sort chips behind `nyaa-filters-toggle` (`aria-expanded`); expanding reveals `nyaa-category-row` and `nyaa-sort-row`.
 - In `MokuroCatalogBrowser`, already-owned series display `mokuro-series-owned` on the series card; matching owned volumes show `mokuro-open-library`, and multi-volume unowned series show `mokuro-download-all`.
 - In `NyaaSearch` and `JimakuSearch`, rapidly switching series/entries or returning to the list discards stale out-of-order async responses (torrents, Jimaku subtitles, and errors) so slow prior requests never overwrite the active selection.
+- Download buttons across `MokuroCatalogBrowser` (single volume and `mokuro-download-all`), `JimakuSearch`, and `NyaaSearch` (torrents and integrated subtitles) lock synchronously while `host.downloads.start` is in flight to prevent duplicate tasks on rapid double-click, and unlock automatically on error for retry.
 - Zero horizontal overflow across desktop, mobile (`390×844`), and sidecar (`480×800`) viewports on all four sub-tabs.
 
 ## Gotchas
@@ -41,4 +42,5 @@ watches:
 - `packages/ui/src/features/downloads/JimakuSearch.tsx`
 - `packages/ui/src/features/downloads/MokuroCatalogBrowser.tsx`
 - `packages/ui/src/features/downloads/anilist.ts`
+- `packages/ui/src/features/downloads/useDownloadLocks.ts`
 - `packages/ui/src/features/downloads/useDownloadsStore.ts`

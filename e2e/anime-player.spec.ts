@@ -184,4 +184,109 @@ test.describe('@anime-player Anime Player', () => {
       await context.close();
     }
   });
+
+  test('edit series dialog ignores stale out-of-order AniList search responses across light & dark', async ({
+    browser,
+    baseURL,
+  }) => {
+    const { context, page, errors } = await openPresetPage(browser, 'desktop', '/?latency=0', baseURL);
+    try {
+      let releaseSlow!: () => void;
+      const slowGate = new Promise<void>((res) => {
+        releaseSlow = res;
+      });
+      let slowRequested!: () => void;
+      const slowSeen = new Promise<void>((res) => {
+        slowRequested = res;
+      });
+
+      await page.route('**://graphql.anilist.co/**', async (route) => {
+        const body = route.request().postDataJSON() as { variables?: { search?: string } } | null;
+        const term = body?.variables?.search ?? '';
+        if (term === 'SlowOldQuery') {
+          slowRequested();
+          await slowGate;
+          await route.fulfill({
+            status: 200,
+            contentType: 'application/json',
+            body: JSON.stringify({
+              data: {
+                Page: {
+                  media: [
+                    {
+                      id: 90001,
+                      title: { native: '旧搜索结果作品', romaji: 'OldStaleAnime', english: 'OldStaleAnime' },
+                      seasonYear: 2021,
+                    },
+                  ],
+                },
+              },
+            }),
+          });
+          return;
+        }
+        if (term === 'FastNewQuery') {
+          await route.fulfill({
+            status: 200,
+            contentType: 'application/json',
+            body: JSON.stringify({
+              data: {
+                Page: {
+                  media: [
+                    {
+                      id: 90002,
+                      title: { native: '最新検索作品', romaji: 'FastNewAnime', english: 'FastNewAnime' },
+                      seasonYear: 2025,
+                    },
+                  ],
+                },
+              },
+            }),
+          });
+          return;
+        }
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({ data: { Page: { media: [] } } }),
+        });
+      });
+
+      await page.getByTestId('series-series-kotori').click();
+      await page.getByTestId('edit-series-btn').click();
+      const dialog = page.getByTestId('edit-series-dialog');
+      await expect(dialog).toBeVisible();
+
+      const searchInput = page.getByTestId('edit-series-search-input');
+      const searchBtn = page.getByTestId('edit-series-search-btn');
+
+      // Fire slow search first, wait until request is in flight, then immediately fire fast search.
+      await searchInput.fill('SlowOldQuery');
+      await searchBtn.click();
+      await slowSeen;
+
+      await searchInput.fill('FastNewQuery');
+      await searchBtn.click();
+
+      const fastCandidate = page.getByTestId('edit-series-candidate-90002');
+      await expect(fastCandidate).toBeVisible();
+      await expect(fastCandidate).toContainText('最新検索作品');
+
+      // Release slow older response and confirm it does NOT overwrite the newer candidate list.
+      releaseSlow();
+      await page.waitForTimeout(200);
+
+      await expect(searchInput).toHaveValue('FastNewQuery');
+      await expect(fastCandidate).toBeVisible();
+      await expect(page.getByTestId('edit-series-candidate-90001')).toHaveCount(0);
+
+      await page.emulateMedia({ colorScheme: 'dark' });
+      await assertNoHorizontalOverflow(page, 'edit-series stale-search dark');
+      await page.emulateMedia({ colorScheme: 'light' });
+      await assertNoHorizontalOverflow(page, 'edit-series stale-search light');
+      errors.assertZeroErrors('edit-series stale-search');
+    } finally {
+      await context.close();
+    }
+  });
 });

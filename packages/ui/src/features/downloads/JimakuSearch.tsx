@@ -19,6 +19,7 @@ import { showSnackbar } from '../../stores/snackbar';
 import { fetchAniListByIds, type AniListMediaInfo } from './anilist';
 import { CoverThumb } from './CoverThumb';
 import { formatBytes, formatDate } from './format';
+import { useDownloadLocks } from './useDownloadLocks';
 import { useDownloadsStore } from './useDownloadsStore';
 
 type EntrySort = 'default' | 'score' | 'latest' | 'name';
@@ -41,6 +42,7 @@ export function JimakuSearch() {
   const [fileExtFilter, setFileExtFilter] = useState<FileExtFilter>('all');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<{ message: string; auth: boolean } | undefined>();
+  const fileLocks = useDownloadLocks();
 
   const mountedRef = useRef(true);
   const requestSeqRef = useRef(0);
@@ -161,9 +163,11 @@ export function JimakuSearch() {
   const download = async (file: JimakuFile): Promise<void> => {
     if (!entry) return;
     try {
-      const task = await host.downloads.start({ source: { kind: 'jimaku', entry, file }, title: file.name, autoImport: true });
-      upsert(task);
-      showSnackbar(t('downloads.nyaa.started', { title: file.name }));
+      await fileLocks.runOnce(file.url, async () => {
+        const task = await host.downloads.start({ source: { kind: 'jimaku', entry, file }, title: file.name, autoImport: true });
+        upsert(task);
+        showSnackbar(t('downloads.nyaa.started', { title: file.name }));
+      });
     } catch (err) {
       showSnackbar(t('common.error', { message: err instanceof Error ? err.message : String(err) }), { tone: 'error' });
     }
@@ -267,7 +271,13 @@ export function JimakuSearch() {
                   .filter(Boolean)
                   .join(' · ')}
                 trailing={
-                  <Button variant="tonal" icon="download" disabled={!f.isTextSubtitle && f.archiveFormat !== 'zip'} onClick={() => void download(f)}>
+                  <Button
+                    variant="tonal"
+                    icon={fileLocks.isStarted(f.url) ? 'check' : 'download'}
+                    disabled={(!f.isTextSubtitle && f.archiveFormat !== 'zip') || fileLocks.isLocked(f.url)}
+                    aria-busy={fileLocks.isPending(f.url) || undefined}
+                    onClick={() => void download(f)}
+                  >
                     {t('downloads.nyaa.download')}
                   </Button>
                 }

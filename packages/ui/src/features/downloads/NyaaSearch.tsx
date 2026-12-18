@@ -46,6 +46,7 @@ import {
 } from './anilist';
 import { CoverThumb } from './CoverThumb';
 import { extractMediaTags, formatBytes, formatDate } from './format';
+import { useDownloadLocks } from './useDownloadLocks';
 import { useDownloadsStore } from './useDownloadsStore';
 
 type Filter = NonNullable<NyaaSearchQuery['filter']>;
@@ -190,14 +191,14 @@ export function NyaaSearch() {
   const [directAniInfo, setDirectAniInfo] = useState<AniListMediaInfo | undefined>();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | undefined>();
-  const [started, setStarted] = useState<ReadonlySet<string>>(new Set());
+  const torrentLocks = useDownloadLocks();
 
   // Integrated Jimaku subtitles state inside Series Detail
   const [jimakuEntry, setJimakuEntry] = useState<JimakuEntry | undefined>();
   const [jimakuFiles, setJimakuFiles] = useState<readonly JimakuFile[]>([]);
   const [jimakuLoading, setJimakuLoading] = useState(false);
   const [jimakuError, setJimakuError] = useState<string | undefined>();
-  const [startedSubs, setStartedSubs] = useState<ReadonlySet<string>>(new Set());
+  const subLocks = useDownloadLocks();
 
   // Load trending anime series on mount
   useEffect(() => {
@@ -429,35 +430,38 @@ export function NyaaSearch() {
     return out;
   }, [selectedSeries, t]);
 
+  const torrentKey = (item: NyaaTorrentItem): string => item.infoHash || item.magnet || item.title;
+
   const downloadTorrent = async (item: NyaaTorrentItem): Promise<void> => {
     try {
-      const metaSource = selectedSeries ?? directAniInfo;
-      const seriesMeta = metaSource
-        ? {
-            anilistId: metaSource.id,
-            title: metaSource.nativeTitle ?? metaSource.romajiTitle ?? item.parsedName.title,
-            ...(metaSource.romajiTitle ? { romajiTitle: metaSource.romajiTitle } : {}),
-            ...(metaSource.nativeTitle ? { nativeTitle: metaSource.nativeTitle } : {}),
-            ...(metaSource.englishTitle ? { englishTitle: metaSource.englishTitle } : {}),
-            ...(metaSource.coverUrl ? { coverUrl: metaSource.coverUrl } : {}),
-          }
-        : undefined;
-      const headline = formatNyaaResultTaskTitle(item, t, locale, metaSource);
-      const task = await host.downloads.start({
-        source: {
-          kind: 'torrent',
-          infoHash: item.infoHash,
-          magnet: item.magnet,
-          torrentUrl: item.torrentUrl,
-          nyaa: item,
-          ...(seriesMeta ? { series: seriesMeta } : {}),
-        },
-        title: headline,
-        autoImport: true,
+      await torrentLocks.runOnce(torrentKey(item), async () => {
+        const metaSource = selectedSeries ?? directAniInfo;
+        const seriesMeta = metaSource
+          ? {
+              anilistId: metaSource.id,
+              title: metaSource.nativeTitle ?? metaSource.romajiTitle ?? item.parsedName.title,
+              ...(metaSource.romajiTitle ? { romajiTitle: metaSource.romajiTitle } : {}),
+              ...(metaSource.nativeTitle ? { nativeTitle: metaSource.nativeTitle } : {}),
+              ...(metaSource.englishTitle ? { englishTitle: metaSource.englishTitle } : {}),
+              ...(metaSource.coverUrl ? { coverUrl: metaSource.coverUrl } : {}),
+            }
+          : undefined;
+        const headline = formatNyaaResultTaskTitle(item, t, locale, metaSource);
+        const task = await host.downloads.start({
+          source: {
+            kind: 'torrent',
+            infoHash: item.infoHash,
+            magnet: item.magnet,
+            torrentUrl: item.torrentUrl,
+            nyaa: item,
+            ...(seriesMeta ? { series: seriesMeta } : {}),
+          },
+          title: headline,
+          autoImport: true,
+        });
+        upsert(task);
+        showSnackbar(t('downloads.nyaa.started', { title: formatNyaaWorkHeadline(item, t, locale, metaSource) }));
       });
-      upsert(task);
-      setStarted((s) => new Set(s).add(item.infoHash));
-      showSnackbar(t('downloads.nyaa.started', { title: formatNyaaWorkHeadline(item, t, locale, metaSource) }));
     } catch (e) {
       showSnackbar(t('common.error', { message: e instanceof Error ? e.message : String(e) }), { tone: 'error' });
     }
@@ -466,14 +470,15 @@ export function NyaaSearch() {
   const downloadSubtitle = async (file: JimakuFile): Promise<void> => {
     if (!jimakuEntry) return;
     try {
-      const task = await host.downloads.start({
-        source: { kind: 'jimaku', entry: jimakuEntry, file },
-        title: file.name,
-        autoImport: true,
+      await subLocks.runOnce(file.url, async () => {
+        const task = await host.downloads.start({
+          source: { kind: 'jimaku', entry: jimakuEntry, file },
+          title: file.name,
+          autoImport: true,
+        });
+        upsert(task);
+        showSnackbar(t('downloads.nyaa.started', { title: file.name }));
       });
-      upsert(task);
-      setStartedSubs((s) => new Set(s).add(file.url));
-      showSnackbar(t('downloads.nyaa.started', { title: file.name }));
     } catch (e) {
       showSnackbar(t('common.error', { message: e instanceof Error ? e.message : String(e) }), { tone: 'error' });
     }
@@ -554,7 +559,8 @@ export function NyaaSearch() {
         <p className="k-empty">{t('downloads.nyaa.noMatchingSubs')}</p>
       )}
       {jimakuFiles.map((file) => {
-        const done = startedSubs.has(file.url);
+        const done = subLocks.isStarted(file.url);
+        const pending = subLocks.isPending(file.url);
         return (
           <div key={file.url} className="k-dl-volume-card" data-testid="series-jimaku-file">
             <CoverThumb
@@ -581,7 +587,8 @@ export function NyaaSearch() {
               <Button
                 variant={done ? 'tonal' : 'filled'}
                 icon={done ? 'check' : 'download'}
-                disabled={done}
+                disabled={done || pending}
+                aria-busy={pending || undefined}
                 onClick={() => void downloadSubtitle(file)}
               >
                 {t('downloads.nyaa.download')}
@@ -767,9 +774,10 @@ export function NyaaSearch() {
                 <div className="k-dl-result__actions">
                   {canTorrent && (
                     <Button
-                      variant={started.has(item.infoHash) ? 'tonal' : 'filled'}
-                      icon={started.has(item.infoHash) ? 'check' : 'download'}
-                      disabled={started.has(item.infoHash)}
+                      variant={torrentLocks.isStarted(torrentKey(item)) ? 'tonal' : 'filled'}
+                      icon={torrentLocks.isStarted(torrentKey(item)) ? 'check' : 'download'}
+                      disabled={torrentLocks.isLocked(torrentKey(item))}
+                      aria-busy={torrentLocks.isPending(torrentKey(item)) || undefined}
                       onClick={() => void downloadTorrent(item)}
                     >
                       {t('downloads.nyaa.download')}

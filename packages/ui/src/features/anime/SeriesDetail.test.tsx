@@ -428,5 +428,117 @@ describe('SeriesDetail & EditSeriesDialog', () => {
         searchSpy.mockRestore();
       }
     });
+
+    it('discards stale out-of-order AniList search responses (both manual searches and initial open search)', async () => {
+      const host = createMockPlatformHost({ latencyMs: 0 });
+      const [series] = await host.anime.listSeries();
+      expect(series).toBeDefined();
+      await useAnimeStore.getState().loadSeries(host);
+
+      const anilistMod = await import('../downloads/anilist');
+      type AniListList = Awaited<ReturnType<typeof anilistMod.searchAniListMediaList>>;
+      const makeDeferred = () => {
+        let resolve!: (value: AniListList) => void;
+        const promise = new Promise<AniListList>((res) => {
+          resolve = res;
+        });
+        return { promise, resolve };
+      };
+
+      const initialOpen = makeDeferred();
+      const slowOld = makeDeferred();
+      const fastNew = makeDeferred();
+      const slowBeforeClear = makeDeferred();
+
+      const searchSpy = vi.spyOn(anilistMod, 'searchAniListMediaList').mockImplementation((query) => {
+        if (query === 'SlowOldQuery') return slowOld.promise;
+        if (query === 'FastNewQuery') return fastNew.promise;
+        if (query === 'SlowBeforeClear') return slowBeforeClear.promise;
+        return initialOpen.promise;
+      });
+
+      try {
+        render(
+          <HostProvider host={host}>
+            <SeriesDetail seriesId={series!.id} />
+          </HostProvider>,
+        );
+
+        fireEvent.click(await screen.findByTestId('edit-series-btn'));
+        await screen.findByTestId('edit-series-dialog');
+
+        const searchInput = screen.getByTestId('edit-series-search-input');
+        const searchBtn = screen.getByTestId('edit-series-search-btn');
+
+        // Start a slow search, then immediately switch to a fast search before either settles.
+        fireEvent.change(searchInput, { target: { value: 'SlowOldQuery' } });
+        fireEvent.click(searchBtn);
+
+        fireEvent.change(searchInput, { target: { value: 'FastNewQuery' } });
+        fireEvent.click(searchBtn);
+
+        // FastNewQuery resolves first.
+        await act(async () => {
+          fastNew.resolve([
+            {
+              id: 20002,
+              nativeTitle: '最新検索作品',
+              romajiTitle: 'FastNewAnime',
+              seasonYear: 2025,
+            },
+          ]);
+          await Promise.resolve();
+        });
+
+        expect(await screen.findByTestId('edit-series-candidate-20002')).toHaveTextContent('最新検索作品');
+
+        // Both the earlier slow search AND the initial open search resolve late — both MUST be ignored.
+        await act(async () => {
+          slowOld.resolve([
+            {
+              id: 20001,
+              nativeTitle: '旧搜索结果作品',
+              romajiTitle: 'OldStaleAnime',
+              seasonYear: 2021,
+            },
+          ]);
+          initialOpen.resolve([
+            {
+              id: 20000,
+              nativeTitle: '初期検索作品',
+              romajiTitle: 'InitialOpenAnime',
+              seasonYear: 2020,
+            },
+          ]);
+          await Promise.resolve();
+        });
+
+        expect(screen.getByTestId('edit-series-candidate-20002')).toHaveTextContent('最新検索作品');
+        expect(screen.queryByTestId('edit-series-candidate-20001')).toBeNull();
+        expect(screen.queryByTestId('edit-series-candidate-20000')).toBeNull();
+
+        // Clearing the query while another slow search is in flight must also invalidate that slow search.
+        fireEvent.change(searchInput, { target: { value: 'SlowBeforeClear' } });
+        fireEvent.click(searchBtn);
+        fireEvent.change(searchInput, { target: { value: '' } });
+        fireEvent.click(searchBtn);
+
+        await act(async () => {
+          slowBeforeClear.resolve([
+            {
+              id: 20003,
+              nativeTitle: '清空前旧结果',
+              romajiTitle: 'StaleBeforeClear',
+              seasonYear: 2019,
+            },
+          ]);
+          await Promise.resolve();
+        });
+
+        expect(screen.queryByTestId('edit-series-candidate-20003')).toBeNull();
+      } finally {
+        searchSpy.mockRestore();
+      }
+    });
   });
 });

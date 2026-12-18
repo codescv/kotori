@@ -140,6 +140,68 @@ describe('JimakuSearch', () => {
     expect(screen.queryByText('EntryA_STALE_01.ja.ass')).toBeNull();
     await host.dispose();
   });
+
+  it('prevents duplicate subtitle download tasks on rapid double-click and unlocks on failure', async () => {
+    const host = createMockPlatformHost({ latencyMs: 0, settings: { anime: { jimakuApiKey: 'jk' } } });
+    await useSettingsStore.getState().load(host);
+
+    const realStart = host.downloads.start.bind(host.downloads);
+    let resolveFirst!: (task: Awaited<ReturnType<typeof realStart>>) => void;
+    let rejectRetry!: (err: unknown) => void;
+    let callIdx = 0;
+    const startSpy = vi.spyOn(host.downloads, 'start').mockImplementation((req) => {
+      callIdx += 1;
+      if (callIdx === 1) {
+        return new Promise((res) => {
+          resolveFirst = res;
+        });
+      }
+      if (callIdx === 2) {
+        return new Promise((_, rej) => {
+          rejectRetry = rej;
+        });
+      }
+      return realStart(req);
+    });
+
+    mount(host, <JimakuSearch />);
+    fireEvent.click(screen.getByRole('button', { name: '搜索' }));
+    fireEvent.click(await screen.findByRole('button', { name: /ことりの約束/ }));
+    const buttons = await screen.findAllByRole('button', { name: '下载' });
+    const firstBtn = buttons[0] as HTMLButtonElement;
+    const secondBtn = buttons[1] as HTMLButtonElement;
+
+    // Rapid double-click on first subtitle button while start() is pending -> only 1 call, button disabled.
+    fireEvent.click(firstBtn);
+    fireEvent.click(firstBtn);
+    expect(startSpy).toHaveBeenCalledTimes(1);
+    expect(firstBtn).toBeDisabled();
+    expect(firstBtn).toHaveAttribute('aria-busy', 'true');
+
+    const createdTask = await realStart(startSpy.mock.calls[0]![0]);
+    await act(async () => {
+      resolveFirst(createdTask);
+      await Promise.resolve();
+    });
+
+    expect(firstBtn).toBeDisabled();
+    expect(firstBtn).not.toHaveAttribute('aria-busy');
+    expect(useDownloadsStore.getState().tasks.size).toBe(1);
+
+    // Failed start on second subtitle unlocks the button so retrying succeeds.
+    fireEvent.click(secondBtn);
+    expect(secondBtn).toBeDisabled();
+    await act(async () => {
+      rejectRetry(new Error('network blip'));
+      await Promise.resolve();
+    });
+    expect(secondBtn).not.toBeDisabled();
+
+    fireEvent.click(secondBtn);
+    await waitFor(() => expect(startSpy).toHaveBeenCalledTimes(3));
+    await waitFor(() => expect(secondBtn).toBeDisabled());
+    await host.dispose();
+  });
 });
 
 describe('MokuroCatalogBrowser', () => {
@@ -197,6 +259,69 @@ describe('MokuroCatalogBrowser', () => {
     fireEvent.click(screen.getByRole('button', { name: '倒序 (N→1)' }));
     const volCards = document.querySelectorAll('.k-dl-volume-card');
     expect(volCards[0]).toHaveTextContent('第04巻');
+    await host.dispose();
+  });
+
+  it('prevents duplicate mokuro volume tasks on rapid double-click (single & batch) and unlocks on error', async () => {
+    const host = createMockPlatformHost({ latencyMs: 0 });
+    const realStart = host.downloads.start.bind(host.downloads);
+    const pendingResolvers: Array<() => Promise<void>> = [];
+    let failNext = false;
+
+    const startSpy = vi.spyOn(host.downloads, 'start').mockImplementation((req) => {
+      if (failNext) {
+        failNext = false;
+        return Promise.reject(new Error('temporary mokuro error'));
+      }
+      return new Promise((resolve) => {
+        pendingResolvers.push(async () => {
+          resolve(await realStart(req));
+        });
+      });
+    });
+
+    mount(host, <MokuroCatalogBrowser />);
+    fireEvent.click(await screen.findByRole('button', { name: /放課後ノート/ }));
+    const buttons = await screen.findAllByRole('button', { name: '下载并导入' });
+    const volBtn0 = buttons[0] as HTMLButtonElement;
+    const volBtn1 = buttons[1] as HTMLButtonElement;
+
+    // Rapid double-click on volume 1 while in-flight -> button locks immediately and only 1 start() call fires.
+    fireEvent.click(volBtn0);
+    fireEvent.click(volBtn0);
+    expect(startSpy).toHaveBeenCalledTimes(1);
+    expect(volBtn0).toBeDisabled();
+    expect(volBtn0).toHaveAttribute('aria-busy', 'true');
+
+    await act(async () => {
+      await pendingResolvers.shift()?.();
+    });
+    expect(volBtn0).toBeDisabled();
+    expect(volBtn0).not.toHaveAttribute('aria-busy');
+    expect(useDownloadsStore.getState().tasks.size).toBe(1);
+
+    // Failed start on volume 2 unlocks the button for retry.
+    failNext = true;
+    fireEvent.click(volBtn1);
+    await waitFor(() => expect(startSpy).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(volBtn1).not.toBeDisabled());
+
+    // Rapid double-click on "Download all unowned" locks the batch button and never duplicates remaining volumes.
+    const batchBtn = screen.getByTestId('mokuro-download-all') as HTMLButtonElement;
+    fireEvent.click(batchBtn);
+    fireEvent.click(batchBtn);
+    expect(batchBtn).toBeDisabled();
+    expect(batchBtn).toHaveAttribute('aria-busy', 'true');
+
+    // Drain all remaining volumes queued by downloadAllUnowned (3 remaining unowned volumes).
+    while (pendingResolvers.length > 0) {
+      await act(async () => {
+        await pendingResolvers.shift()?.();
+      });
+    }
+    // 1 initial + 1 failed retry + 3 remaining = 5 start calls, 4 unique tasks created.
+    expect(startSpy).toHaveBeenCalledTimes(5);
+    expect(useDownloadsStore.getState().tasks.size).toBe(4);
     await host.dispose();
   });
 });

@@ -2,7 +2,7 @@
  * mokuro.moe catalog browser: breadcrumbs, search filter, sort chips, rich
  * series cards with 5:7 cover art & community metadata, and importable volumes.
  */
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { compareNatural, parseVolumeName, type MangaVolume, type MokuroCatalogEntry, type MokuroCatalogListing, type MokuroCatalogVolume } from '@kotori/core';
 import { useBackInterceptor, useRouteStore } from '../../app/routes';
 import { Button } from '../../components/m3/Button';
@@ -17,6 +17,7 @@ import { useSettingsStore } from '../../stores/settings';
 import { showSnackbar } from '../../stores/snackbar';
 import { CoverThumb } from './CoverThumb';
 import { formatBytes, formatCharCount, formatDate } from './format';
+import { useDownloadLocks } from './useDownloadLocks';
 import { useDownloadsStore } from './useDownloadsStore';
 
 function normaliseVolumeKey(name: string): string {
@@ -57,8 +58,18 @@ export function MokuroCatalogBrowser() {
   const [listing, setListing] = useState<MokuroCatalogListing | undefined>();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | undefined>();
-  const [started, setStarted] = useState<ReadonlySet<string>>(new Set());
+  const volumeLocks = useDownloadLocks();
+  const [downloadingAll, setDownloadingAll] = useState(false);
+  const downloadingAllRef = useRef(false);
+  const mountedRef = useRef(true);
   const [libraryVolumes, setLibraryVolumes] = useState<readonly MangaVolume[]>([]);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const reloadLibraryVolumes = useCallback(() => {
     host.manga
@@ -164,10 +175,11 @@ export function MokuroCatalogBrowser() {
 
   const download = async (v: MokuroCatalogVolume): Promise<void> => {
     try {
-      const task = await host.downloads.start({ source: { kind: 'mokuro-moe', volume: v }, title: v.name, autoImport: true });
-      upsert(task);
-      setStarted((s) => new Set(s).add(v.mokuroUrl));
-      showSnackbar(t('downloads.nyaa.started', { title: v.name }));
+      await volumeLocks.runOnce(v.mokuroUrl, async () => {
+        const task = await host.downloads.start({ source: { kind: 'mokuro-moe', volume: v }, title: v.name, autoImport: true });
+        upsert(task);
+        showSnackbar(t('downloads.nyaa.started', { title: v.name }));
+      });
     } catch (e) {
       showSnackbar(t('common.error', { message: e instanceof Error ? e.message : String(e) }), { tone: 'error' });
     }
@@ -210,13 +222,23 @@ export function MokuroCatalogBrowser() {
   const seriesCover = listing?.coverUrl ?? volumes[0]?.coverUrl;
   const seriesTotalPages = useMemo(() => volumes.reduce((acc, v) => acc + (v.pageCount ?? 0), 0), [volumes]);
   const unownedVolumes = useMemo(
-    () => volumes.filter((v) => !matchLibraryVolume(v) && !started.has(v.mokuroUrl)),
-    [volumes, matchLibraryVolume, started],
+    () => volumes.filter((v) => !matchLibraryVolume(v) && !volumeLocks.isStarted(v.mokuroUrl)),
+    [volumes, matchLibraryVolume, volumeLocks],
   );
 
   const downloadAllUnowned = async (): Promise<void> => {
-    for (const v of unownedVolumes) {
-      await download(v);
+    if (downloadingAllRef.current) return;
+    const targets = unownedVolumes.filter((v) => !volumeLocks.isLocked(v.mokuroUrl));
+    if (targets.length === 0) return;
+    downloadingAllRef.current = true;
+    setDownloadingAll(true);
+    try {
+      for (const v of targets) {
+        await download(v);
+      }
+    } finally {
+      downloadingAllRef.current = false;
+      if (mountedRef.current) setDownloadingAll(false);
     }
   };
 
@@ -286,6 +308,8 @@ export function MokuroCatalogBrowser() {
                     <Button
                       variant="filled"
                       icon="download"
+                      disabled={downloadingAll}
+                      aria-busy={downloadingAll || undefined}
                       onClick={() => void downloadAllUnowned()}
                       data-testid="mokuro-download-all"
                     >
@@ -349,9 +373,10 @@ export function MokuroCatalogBrowser() {
                       </Button>
                     ) : (
                       <Button
-                        variant={started.has(v.mokuroUrl) ? 'tonal' : 'filled'}
-                        icon={started.has(v.mokuroUrl) ? 'check' : 'download'}
-                        disabled={started.has(v.mokuroUrl)}
+                        variant={volumeLocks.isStarted(v.mokuroUrl) ? 'tonal' : 'filled'}
+                        icon={volumeLocks.isStarted(v.mokuroUrl) ? 'check' : 'download'}
+                        disabled={volumeLocks.isLocked(v.mokuroUrl)}
+                        aria-busy={volumeLocks.isPending(v.mokuroUrl) || undefined}
                         onClick={() => void download(v)}
                       >
                         {t('downloads.mokuro.download')}

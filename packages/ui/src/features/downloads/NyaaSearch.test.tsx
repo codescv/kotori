@@ -316,4 +316,66 @@ describe('NyaaSearch', () => {
     expect(subFiles[0]).toHaveTextContent('Frieren_01.ja.ass');
     expect(screen.queryByText(/Bocchi_01_STALE/)).toBeNull();
   });
+
+  it('prevents duplicate torrent and integrated subtitle download tasks on rapid double-click and unlocks on error', async () => {
+    const host = setup({ settings: { anime: { jimakuApiKey: 'jk' } } });
+    const realStart = host.downloads.start.bind(host.downloads);
+    const pendingResolvers: Array<() => Promise<void>> = [];
+    let failNext = false;
+
+    const startSpy = vi.spyOn(host.downloads, 'start').mockImplementation((req) => {
+      if (failNext) {
+        failNext = false;
+        return Promise.reject(new Error('start failed'));
+      }
+      return new Promise((resolve) => {
+        pendingResolvers.push(async () => {
+          resolve(await realStart(req));
+        });
+      });
+    });
+
+    // Open a series detail to test both torrent and integrated Jimaku subtitle download locks.
+    fireEvent.click(screen.getAllByTestId('anime-series-card')[0] as HTMLElement);
+    const torrentRows = await screen.findAllByTestId('nyaa-result');
+    const torrentBtn0 = within(torrentRows[0] as HTMLElement).getByRole('button', { name: '下载' });
+    const torrentBtn1 = within(torrentRows[1] as HTMLElement).getByRole('button', { name: '下载' });
+
+    fireEvent.click(torrentBtn0);
+    fireEvent.click(torrentBtn0);
+    expect(startSpy).toHaveBeenCalledTimes(1);
+    expect(torrentBtn0).toBeDisabled();
+    expect(torrentBtn0).toHaveAttribute('aria-busy', 'true');
+
+    await act(async () => {
+      await pendingResolvers.shift()?.();
+    });
+    expect(torrentBtn0).toBeDisabled();
+    expect(torrentBtn0).not.toHaveAttribute('aria-busy');
+
+    // Failed torrent start unlocks button for retry.
+    failNext = true;
+    fireEvent.click(torrentBtn1);
+    await waitFor(() => expect(startSpy).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(torrentBtn1).not.toBeDisabled());
+
+    // Switch to integrated Jimaku Subtitles tab and verify rapid double-click lock.
+    fireEvent.click(screen.getByRole('button', { name: /日语字幕 Jimaku/ }));
+    const subRows = await screen.findAllByTestId('series-jimaku-file');
+    const subBtn = within(subRows[0] as HTMLElement).getByRole('button', { name: '下载' });
+
+    fireEvent.click(subBtn);
+    fireEvent.click(subBtn);
+    expect(startSpy).toHaveBeenCalledTimes(3);
+    expect(subBtn).toBeDisabled();
+    expect(subBtn).toHaveAttribute('aria-busy', 'true');
+
+    await act(async () => {
+      await pendingResolvers.shift()?.();
+    });
+    expect(subBtn).toBeDisabled();
+    expect(subBtn).not.toHaveAttribute('aria-busy');
+    expect(useDownloadsStore.getState().tasks.size).toBe(2);
+    await host.dispose();
+  });
 });

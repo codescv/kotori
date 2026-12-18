@@ -223,6 +223,66 @@ test.describe('@resource-hub Resource Hub', () => {
       await context.close();
     }
   });
+
+  test('rapid double-click on Mokuro and Nyaa download buttons creates only one task each', async ({
+    browser,
+    baseURL,
+  }) => {
+    const { context, page, errors } = await openPresetPage(browser, 'desktop', '/?tab=downloads&latency=180', baseURL);
+    try {
+      const tabs = page.locator('[role="tablist"] [role="tab"]');
+
+      // 1. Mokuro volume rapid double-click under real async latency -> locked immediately, single task created.
+      await tabs.nth(3).click();
+      await expect(page.getByTestId('downloads-tabpanel')).toHaveAttribute('data-active-tab', 'manga');
+      await page.locator('.k-dl-media-card', { hasText: '放課後ノート' }).first().click();
+      const volCard = page.locator('.k-dl-volume-card').first();
+      await expect(volCard).toBeVisible();
+      const volBtn = volCard.locator('button').first();
+      await expect(volBtn).toBeEnabled();
+
+      // Dispatch two rapid clicks in the same browser turn before latency resolves.
+      await volBtn.evaluate((btn) => {
+        (btn as HTMLButtonElement).click();
+        (btn as HTMLButtonElement).click();
+      });
+      await expect(volBtn).toBeDisabled();
+
+      // 2. Nyaa torrent rapid double-click under real async latency -> locked immediately, single task created.
+      await tabs.nth(1).click();
+      await expect(page.getByTestId('downloads-tabpanel')).toHaveAttribute('data-active-tab', 'anime');
+      await page.getByTestId('anime-series-card').first().click();
+      const firstResult = page.getByTestId('nyaa-result').first();
+      await expect(firstResult).toBeVisible({ timeout: 10_000 });
+      const torrentBtn = firstResult.locator('.k-dl-result__actions button').first();
+      await expect(torrentBtn).toBeEnabled();
+      await torrentBtn.evaluate((btn) => {
+        (btn as HTMLButtonElement).click();
+        (btn as HTMLButtonElement).click();
+      });
+      await expect(torrentBtn).toBeDisabled();
+
+      // Wait for both in-flight starts to settle and inspect the Tasks tab.
+      await page.waitForTimeout(350);
+      await tabs.nth(0).click();
+      await expect(page.getByTestId('downloads-tabpanel')).toHaveAttribute('data-active-tab', 'tasks');
+      const taskItems = page.locator('[data-testid^="task-dl_"], .k-dl-task');
+      // Count mock tasks matching our newly created mokuro + torrent entries (exact 1 each, zero duplicates).
+      const mokuroTasks = page.locator('.k-dl-task', { hasText: '放課後ノート' });
+      await expect(mokuroTasks).toHaveCount(1);
+      expect(await taskItems.count()).toBeGreaterThanOrEqual(2);
+      const titles = await page.locator('.k-dl-task__title').allTextContents();
+      expect(new Set(titles).size).toBe(titles.length);
+
+      await page.emulateMedia({ colorScheme: 'dark' });
+      await assertNoHorizontalOverflow(page, 'resource-hub double-click dark');
+      await page.emulateMedia({ colorScheme: 'light' });
+      await assertNoHorizontalOverflow(page, 'resource-hub double-click light');
+      errors.assertZeroErrors('resource-hub double-click');
+    } finally {
+      await context.close();
+    }
+  });
 });
 
 test.describe('@navigation-and-settings Navigation & Settings', () => {
