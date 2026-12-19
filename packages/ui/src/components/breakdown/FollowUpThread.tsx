@@ -13,6 +13,8 @@ import { IconButton } from '../m3/IconButton';
 import { TextField } from '../m3/TextField';
 
 export interface FollowUpThreadProps {
+  /** Identity key of the active sentence/explanation; changing it clears unsent draft and scroll-follow state. */
+  readonly contextKey?: string | undefined;
   readonly thread: readonly FollowUpMessage[];
   readonly streamingText?: string | undefined;
   readonly pending: boolean;
@@ -74,7 +76,7 @@ export function renderLight(text: string): ReactNode[] {
   return out;
 }
 
-export function FollowUpThread({ thread, streamingText, pending, onAsk, t }: FollowUpThreadProps) {
+export function FollowUpThread({ contextKey, thread, streamingText, pending, onAsk, t }: FollowUpThreadProps) {
   const [draft, setDraft] = useState('');
   const endRef = useRef<HTMLDivElement>(null);
   // Never scroll on mount (or when a persisted thread is restored right after
@@ -82,14 +84,22 @@ export function FollowUpThread({ thread, streamingText, pending, onAsk, t }: Fol
   // follow the conversation once the user has asked something here.
   const askedRef = useRef(false);
   const prevLenRef = useRef(thread.length);
+  const prevContextKeyRef = useRef(contextKey);
   useEffect(() => {
+    if (prevContextKeyRef.current !== contextKey) {
+      prevContextKeyRef.current = contextKey;
+      setDraft('');
+      askedRef.current = false;
+      prevLenRef.current = thread.length;
+      return;
+    }
     const grew = thread.length > prevLenRef.current;
     prevLenRef.current = thread.length;
     if (!askedRef.current) return;
     if (grew || pending || (streamingText ?? '') !== '') {
       endRef.current?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' });
     }
-  }, [thread.length, streamingText, pending]);
+  }, [contextKey, thread.length, streamingText, pending]);
   const submit = (q: string): void => {
     if (!q.trim() || pending) return;
     askedRef.current = true;

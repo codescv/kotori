@@ -8,7 +8,7 @@
  * The draft keeps both variants side by side so switching back and forth does
  * not lose what the user typed.
  */
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { AiConnectionTestResult, AiProviderSettings, AiSettings, HostCapabilities, TargetLanguage, VertexAuth } from '@kotori/core';
 import { Button } from '../../components/m3/Button';
 import { IconButton } from '../../components/m3/IconButton';
@@ -229,11 +229,38 @@ export function AiProviderForm() {
   const [testing, setTesting] = useState(false);
   const [saving, setSaving] = useState(false);
   const [result, setResult] = useState<AiConnectionTestResult | undefined>();
+  const testSeqRef = useRef(0);
+  const testedCandidateJsonRef = useRef<string | null>(null);
+  const mountedRef = useRef(true);
+
+  const invalidateTest = useCallback((): void => {
+    testSeqRef.current += 1;
+    testedCandidateJsonRef.current = null;
+    setTesting(false);
+    setResult(undefined);
+  }, []);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      testSeqRef.current += 1;
+    };
+  }, []);
 
   // Re-sync from the host while the user has not started editing.
   useEffect(() => {
-    if (!dirty) setDraft(draftFromSettings(ai));
-  }, [ai, loaded, dirty]);
+    if (!dirty) {
+      const nextDraft = draftFromSettings(ai);
+      setDraft(nextDraft);
+      if (
+        testedCandidateJsonRef.current !== null &&
+        JSON.stringify(aiSettingsFromDraft(nextDraft)) !== testedCandidateJsonRef.current
+      ) {
+        invalidateTest();
+      }
+    }
+  }, [ai, loaded, dirty, invalidateTest]);
 
   const errors = useMemo(() => validateAiDraft(draft, caps), [draft, caps]);
   const valid = Object.keys(errors).length === 0;
@@ -245,17 +272,17 @@ export function AiProviderForm() {
   const edit = (patch: Partial<AiDraft>): void => {
     setDraft((d) => ({ ...d, ...patch }));
     setDirty(true);
-    setResult(undefined);
+    invalidateTest();
   };
   const editGemini = (patch: Partial<AiDraft['gemini']>): void => {
     setDraft((d) => ({ ...d, gemini: { ...d.gemini, ...patch } }));
     setDirty(true);
-    setResult(undefined);
+    invalidateTest();
   };
   const editVertex = (patch: Partial<AiDraft['vertex']>): void => {
     setDraft((d) => ({ ...d, vertex: { ...d.vertex, ...patch } }));
     setDirty(true);
-    setResult(undefined);
+    invalidateTest();
   };
   const editExplainModel = (explainModel: string): void => {
     setDraft((d) => {
@@ -267,20 +294,28 @@ export function AiProviderForm() {
       };
     });
     setDirty(true);
-    setResult(undefined);
+    invalidateTest();
   };
 
   const test = async (): Promise<void> => {
     setAttempted(true);
     if (!valid) return;
+    const seq = ++testSeqRef.current;
+    const candidate = aiSettingsFromDraft(draft);
+    testedCandidateJsonRef.current = JSON.stringify(candidate);
     setTesting(true);
     setResult(undefined);
     try {
-      setResult(await host.settings.testAi(aiSettingsFromDraft(draft)));
+      const res = await host.settings.testAi(candidate);
+      if (!mountedRef.current || seq !== testSeqRef.current) return;
+      setResult(res);
     } catch (e) {
-      setResult({ ok: false, model: draft.explainModel, latencyMs: 0, message: e instanceof Error ? e.message : String(e) });
+      if (!mountedRef.current || seq !== testSeqRef.current) return;
+      setResult({ ok: false, model: candidate.explainModel, latencyMs: 0, message: e instanceof Error ? e.message : String(e) });
     } finally {
-      setTesting(false);
+      if (mountedRef.current && seq === testSeqRef.current) {
+        setTesting(false);
+      }
     }
   };
 
@@ -327,7 +362,9 @@ export function AiProviderForm() {
       <SegmentedButton<ProviderKind>
         label={t('settings.ai.provider')}
         value={draft.provider}
-        onChange={(provider) => edit({ provider })}
+        onChange={(provider) => {
+          if (provider !== draft.provider) edit({ provider });
+        }}
         segments={[
           { value: 'gemini-api', label: t('settings.ai.gemini'), icon: 'key' },
           { value: 'vertex-ai', label: t('settings.ai.vertex'), icon: 'cloud' },
@@ -367,7 +404,9 @@ export function AiProviderForm() {
               className="k-ai-form__auth-kinds"
               label={t('settings.ai.authKind')}
               value={draft.vertex.authKind}
-              onChange={(authKind) => editVertex({ authKind })}
+              onChange={(authKind) => {
+                if (authKind !== draft.vertex.authKind) editVertex({ authKind });
+              }}
               segments={authKinds.map((k) => ({ value: k, label: t(`settings.ai.auth.${k}`) }))}
             />
             {err('authKind') && <p className="k-error-text">{err('authKind')}</p>}
@@ -403,7 +442,15 @@ export function AiProviderForm() {
         </datalist>
         <div className="k-ai-form__inline">
           <span className="k-label-large">{t('settings.ai.targetLanguage')}</span>
-          <SegmentedButton<TargetLanguage> dense label={t('settings.ai.targetLanguage')} value={draft.targetLanguage} onChange={(targetLanguage) => edit({ targetLanguage })} segments={LANGS} />
+          <SegmentedButton<TargetLanguage>
+            dense
+            label={t('settings.ai.targetLanguage')}
+            value={draft.targetLanguage}
+            onChange={(targetLanguage) => {
+              if (targetLanguage !== draft.targetLanguage) edit({ targetLanguage });
+            }}
+            segments={LANGS}
+          />
         </div>
       </div>
 
@@ -437,7 +484,7 @@ export function AiProviderForm() {
               setDraft(draftFromSettings(ai));
               setDirty(false);
               setAttempted(false);
-              setResult(undefined);
+              invalidateTest();
             }}
           >
             {t('settings.ai.reset')}

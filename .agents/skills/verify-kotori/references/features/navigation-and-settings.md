@@ -21,7 +21,7 @@ watches:
 ## Selectors (`data-testid`)
 - Shell & Persona: `data-testid="brand-persona-trigger"`, `data-testid="assistant-avatar"`, `data-testid="persona-avatar-presets"`, `data-testid="persona-avatar-file"`, `data-testid="persona-preset-<id>"`.
 - Settings sections: `data-testid="settings-ai"`, `data-testid="settings-dictionary"`, `data-testid="settings-learning"`, `data-testid="settings-appearance"`, `data-testid="settings-media"`, `data-testid="settings-about"`, `data-testid="settings-about-platform"`.
-- Forms & dialogs: `data-testid="gemini-fields"`, `data-testid="vertex-fields"`, `data-testid="ai-clear-cache-btn"`, `data-testid="settings-furigana-mode"`, `data-testid="settings-app-icon"`, `data-testid="dict-manage-btn"`, `data-testid="dict-manage-dialog"`, `data-testid="dict-manage-close-btn"`, `data-testid="open-agent-feedback-btn"`, `data-testid="agent-feedback-dialog"`, `data-testid="agent-feedback-include-logs"`.
+- Forms & dialogs: `data-testid="gemini-fields"`, `data-testid="vertex-fields"`, `data-testid="ai-test-result"`, `data-testid="ai-clear-cache-btn"`, `data-testid="settings-furigana-mode"`, `data-testid="settings-app-icon"`, `data-testid="dict-manage-btn"`, `data-testid="dict-manage-dialog"`, `data-testid="dict-manage-close-btn"`, `data-testid="open-agent-feedback-btn"`, `data-testid="agent-feedback-dialog"`, `data-testid="agent-feedback-include-logs"`.
 - Updater: `data-testid="update-banner"`, `data-testid="settings-update-section"`, `data-testid="check-update-btn"`.
 
 ## Shortcuts & Gestures
@@ -34,6 +34,7 @@ watches:
 - Clicking `brand-persona-trigger` opens `PersonaDialog` with preset avatar radio buttons; saving persists persona via `host.settings.update` and closes cleanly.
 - `window.__kotoriHandleBack()` (or browser Back) returns from `settings` → previous tab cleanly without exiting or throwing.
 - `Dialog`, `BottomSheet`, `Menu`, `Tooltip`, `EditSeriesDialog`, and `CommitTextField` / `NumberField` ignore `Escape` / `Enter` during active IME composition so canceling/committing candidates never dismisses dialogs or triggers premature search/commit.
+- Editing any AI service field, switching providers/auth modes, reverting the form, or unmounting invalidates in-flight `settings.testAi` requests via a monotonic sequence guard so stale responses or errors never overwrite the current form state (`ai-test-result` stays empty and the test button re-enables immediately).
 - Layout adapts cleanly across `desktop` (`1280×800`: `.k-shell--expanded`, `.k-nav-rail`), `mobile` (`390×844`: `.k-shell--compact`, `.k-nav-bar`), and `sidecar` (`480×800`: `.k-shell--compact`, `.k-nav-bar`) with zero horizontal overflow.
 
 ## Gotchas

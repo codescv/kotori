@@ -63,6 +63,8 @@ export interface BreakdownState {
   readonly followUpPending: boolean;
   /** Number of `ai.explain` network calls issued (diagnostics + tests). */
   readonly explainCalls: number;
+  /** Monotonically increasing session counter bumped on each new sentence/bubble breakdown (not same-sentence focus moves). */
+  readonly sessionSeq: number;
   /** Optional manga speech-bubble crop preview for the currently inspected block. */
   readonly bubblePreview: BubbleCropPreview | undefined;
   /** Optional anime player callback to replay a `[startMs, endMs]` audio slice (with optional `rate`). */
@@ -91,6 +93,28 @@ const errorMessage = (e: unknown): string => (e instanceof Error ? e.message : S
 
 const targetLanguage = (): TargetLanguage => useSettingsStore.getState().settings.ai.targetLanguage;
 
+function sameExplainSource(a: ExplainSource, b: ExplainSource): boolean {
+  if (a.kind !== b.kind) return false;
+  if (a.kind === 'manual') return true;
+  if (a.kind === 'manga' && b.kind === 'manga') {
+    return (
+      a.volumeId === b.volumeId &&
+      a.pageIndex === b.pageIndex &&
+      a.blockIndex !== undefined &&
+      a.blockIndex === b.blockIndex
+    );
+  }
+  if (a.kind === 'subtitle' && b.kind === 'subtitle') {
+    return (
+      a.episodeId === b.episodeId &&
+      a.trackId === b.trackId &&
+      a.cueIndexes.length === b.cueIndexes.length &&
+      a.cueIndexes.every((idx, i) => idx === b.cueIndexes[i])
+    );
+  }
+  return false;
+}
+
 function buildRequest(input: BreakdownOpenInput): ExplainRequest {
   return {
     sentence: input.sentence,
@@ -111,6 +135,7 @@ const initial = {
   thread: [] as readonly FollowUpMessage[],
   followUpPending: false,
   explainCalls: 0,
+  sessionSeq: 0,
   request: undefined as ExplainRequest | undefined,
   explanation: undefined as SentenceExplanation | undefined,
   focusCharIndex: undefined as number | undefined,
@@ -132,10 +157,14 @@ export const useBreakdownStore = create<BreakdownState>()((set, get) => ({
       (current.status === 'ready' || current.status === 'loading');
     if (sameSentence) {
       // Same sentence ⇒ pure state update: 0 latency, no network.
+      // Switching to a different bubble/cue that shares identical text still
+      // bumps `sessionSeq` so FollowUpThread resets any unsent draft.
+      const switchedSource = !sameExplainSource(current.request!.source, input.source);
       set({
         isOpen: true,
         focusCharIndex: input.focusCharIndex,
         request: { ...current.request!, source: input.source },
+        ...(switchedSource ? { sessionSeq: current.sessionSeq + 1 } : {}),
         ...(input.bubblePreview !== undefined ? { bubblePreview: input.bubblePreview } : {}),
       });
       return;
@@ -146,7 +175,7 @@ export const useBreakdownStore = create<BreakdownState>()((set, get) => ({
     inflight = controller;
     const my = ++token;
     const request = buildRequest(input);
-    set({
+    set((s) => ({
       isOpen: true,
       status: 'loading',
       request,
@@ -156,8 +185,9 @@ export const useBreakdownStore = create<BreakdownState>()((set, get) => ({
       thread: [],
       streamingText: undefined,
       followUpPending: false,
+      sessionSeq: s.sessionSeq + 1,
       bubblePreview: input.bubblePreview,
-    });
+    }));
 
     try {
       let explanation = input.force ? undefined : await host.ai.getCachedExplanation(request);
@@ -181,7 +211,7 @@ export const useBreakdownStore = create<BreakdownState>()((set, get) => ({
   show(explanation, source, focusCharIndex, bubblePreview) {
     inflight?.abort();
     token++;
-    set({
+    set((s) => ({
       isOpen: true,
       status: 'ready',
       explanation,
@@ -191,8 +221,9 @@ export const useBreakdownStore = create<BreakdownState>()((set, get) => ({
       thread: [],
       streamingText: undefined,
       followUpPending: false,
+      sessionSeq: s.sessionSeq + 1,
       bubblePreview,
-    });
+    }));
   },
 
   setFocus(charIndex) {
@@ -225,19 +256,20 @@ export const useBreakdownStore = create<BreakdownState>()((set, get) => ({
     if (!explanation || !q || get().followUpPending) return;
     const userMessage: FollowUpMessage = { id: `local-${Date.now()}`, role: 'user', text: q, createdAt: Date.now() };
     const explanationId = explanation.id;
+    const my = token;
     set({ thread: [...thread, userMessage], followUpPending: true, streamingText: '' });
     const request = { explanationId, explanation, history: thread, question: q, targetLanguage: targetLanguage() };
     try {
       const stream = host.info.capabilities.streaming ? host.ai.followUpStream?.bind(host.ai) : undefined;
       const answer = stream
         ? await stream(request, (delta) => {
-            if (get().explanation?.id === explanationId) set((s) => ({ streamingText: (s.streamingText ?? '') + delta.textDelta }));
+            if (my === token && get().explanation?.id === explanationId) set((s) => ({ streamingText: (s.streamingText ?? '') + delta.textDelta }));
           })
         : await host.ai.followUp(request);
-      if (get().explanation?.id !== explanationId) return;
+      if (my !== token || get().explanation?.id !== explanationId) return;
       set((s) => ({ thread: [...s.thread, answer], followUpPending: false, streamingText: undefined }));
     } catch (e) {
-      if (get().explanation?.id !== explanationId) return;
+      if (my !== token || get().explanation?.id !== explanationId) return;
       const failure: FollowUpMessage = { id: `err-${Date.now()}`, role: 'model', text: errorMessage(e), createdAt: Date.now() };
       set((s) => ({ thread: [...s.thread, failure], followUpPending: false, streamingText: undefined }));
     }

@@ -1,6 +1,7 @@
-import { beforeEach, describe, expect, it } from 'vitest';
-import type { ExplainSource } from '@kotori/core';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { ExplainSource, FollowUpMessage } from '@kotori/core';
 import { createMockPlatformHost } from '../host/mock-host';
+import { explanationFor } from '../host/mock/explanations';
 import { resetStores } from '../test/utils';
 import { useBreakdownStore } from './breakdown';
 
@@ -72,5 +73,56 @@ describe('useBreakdownStore (click → highlight contract §6.2)', () => {
     await store().askFollowUp(host, '再给我两个例句');
     expect(host.calls.get('ai.followUp')).toBe(1);
     expect(host.calls.get('ai.followUpStream')).toBeUndefined();
+  });
+
+  it('show() increments sessionSeq and discards in-flight follow-up even when explanation.id matches', async () => {
+    const host = createMockPlatformHost({ latencyMs: 0, capabilities: { streaming: false } });
+    let resolveFollowUp!: (msg: FollowUpMessage) => void;
+    vi.spyOn(host.ai, 'followUp').mockImplementation(
+      () =>
+        new Promise<FollowUpMessage>((resolve) => {
+          resolveFollowUp = resolve;
+        }),
+    );
+
+    const expl = explanationFor(SENTENCE, 'zh-CN');
+    store().show(expl, source, 0);
+    const seq1 = store().sessionSeq;
+    expect(seq1).toBeGreaterThan(0);
+
+    const pending = store().askFollowUp(host, '气泡1追问');
+    expect(store().followUpPending).toBe(true);
+
+    // Selecting a new bubble via show() bumps sessionSeq and resets thread/pending state.
+    store().show(expl, source, 0);
+    expect(store().sessionSeq).toBe(seq1 + 1);
+    expect(store().thread).toEqual([]);
+    expect(store().followUpPending).toBe(false);
+
+    // Late follow-up answer from previous session is ignored.
+    resolveFollowUp({ id: 'stale-msg', role: 'model', text: '旧回答', createdAt: Date.now() });
+    await pending;
+    expect(store().thread).toEqual([]);
+    expect(store().followUpPending).toBe(false);
+  });
+
+  it('same-sentence open() keeps sessionSeq on same bubble, but bumps sessionSeq when switching to a different bubble with identical text', async () => {
+    const host = createMockPlatformHost({ latencyMs: 0 });
+    const bubbleA: ExplainSource = { kind: 'manga', volumeId: 'v1', pageIndex: 1, blockIndex: 0 };
+    const bubbleB: ExplainSource = { kind: 'manga', volumeId: 'v1', pageIndex: 1, blockIndex: 1 };
+
+    await store().open(host, { sentence: '行かなきゃ', source: bubbleA, focusCharIndex: 0 });
+    const seqA = store().sessionSeq;
+    expect(host.calls.get('ai.explain')).toBe(1);
+
+    // Clicking another char in the SAME bubble keeps sessionSeq unchanged (preserves follow-up draft).
+    void store().open(host, { sentence: '行かなきゃ', source: bubbleA, focusCharIndex: 2 });
+    expect(store().sessionSeq).toBe(seqA);
+    expect(host.calls.get('ai.explain')).toBe(1);
+
+    // Switching to a DIFFERENT bubble that happens to have identical text stays 0ms (no network) yet bumps sessionSeq.
+    void store().open(host, { sentence: '行かなきゃ', source: bubbleB, focusCharIndex: 0 });
+    expect(store().sessionSeq).toBe(seqA + 1);
+    expect(host.calls.get('ai.explain')).toBe(1);
   });
 });

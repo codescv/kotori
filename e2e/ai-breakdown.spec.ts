@@ -457,4 +457,79 @@ test.describe('@ai-breakdown AI Breakdown', () => {
       }
     }
   });
+
+  test('raw manga consecutive bubble crop selection resets follow-up draft and scroll-follow across themes and viewports', async ({
+    browser,
+    baseURL,
+  }) => {
+    for (const cfg of [
+      { preset: 'desktop' as const, theme: 'light', label: 'raw-crop followup desktop light' },
+      { preset: 'desktop' as const, theme: 'dark', label: 'raw-crop followup desktop dark' },
+      { preset: 'sidecar' as const, theme: 'light', label: 'raw-crop followup sidecar light' },
+    ]) {
+      const { context, page, errors } = await openPresetPage(
+        browser,
+        cfg.preset,
+        `/?volume=vol-hoshikuzu-raw-1&latency=0&theme=${cfg.theme}`,
+        baseURL,
+      );
+      try {
+        await expect(page.getByTestId('manga-reader')).toBeVisible();
+        // Turn from cover (page 1) to page 2 (index 1), which has two raw bubbles in mock fixtures.
+        await page.keyboard.press('ArrowLeft');
+        await expect(page.getByTestId('page-indicator')).toContainText('2');
+
+        await page.getByTestId('select-toggle').click();
+        const tool = page.getByTestId('select-tool-1');
+        await expect(tool).toBeVisible();
+
+        const dragFraction = async (x0: number, y0: number, x1: number, y1: number) => {
+          const box = await tool.boundingBox();
+          expect(box).not.toBeNull();
+          await page.mouse.move(box!.x + box!.width * x0, box!.y + box!.height * y0);
+          await page.mouse.down();
+          await page.mouse.move(box!.x + box!.width * x1, box!.y + box!.height * y1, { steps: 4 });
+          await page.mouse.up();
+        };
+
+        // 1. Crop Bubble 1 (top-right: x=1060, y=120 on 1200x1700 page -> 「こんばんは、星屑ラジオの時間です。」).
+        await dragFraction(0.72, 0.05, 0.94, 0.34);
+        const panel = page.getByTestId('ai-breakdown-panel');
+        await expect(panel).toBeVisible();
+        await expect(page.getByTestId('breakdown-sentence')).toContainText(/こんばんは/);
+
+        // Type an unsent draft in the follow-up input.
+        const followUpInput = panel.locator('.k-followup input');
+        await followUpInput.scrollIntoViewIfNeeded();
+        await followUpInput.fill('气泡1未发送的草稿');
+        await expect(followUpInput).toHaveValue('气泡1未发送的草稿');
+
+        // On compact viewports (sidecar), BottomSheet overlays the page, so collapse/dismiss or drag directly on desktop.
+        if (cfg.preset !== 'desktop') {
+          await page.locator('.k-bottom-sheet [data-dialog-close]').click();
+          await expect(panel).toHaveCount(0);
+        }
+
+        // 2. Crop Bubble 2 (bottom-left: x=480, y=940 on 1200x1700 page -> 「今夜も眠れないあなたに。」).
+        await dragFraction(0.24, 0.50, 0.48, 0.78);
+        await expect(panel).toBeVisible();
+        await expect(page.getByTestId('breakdown-sentence')).toContainText(/今夜.*も/);
+
+        // On desktop, SideSheet stays mounted during store.show() -> verify scrollTop reset to 0 and draft cleared!
+        if (cfg.preset === 'desktop') {
+          await expect
+            .poll(() =>
+              page.evaluate(() => document.querySelector<HTMLElement>('.k-side-sheet .k-sheet__body')?.scrollTop ?? -1),
+            )
+            .toBe(0);
+        }
+        await expect(panel.locator('.k-followup input')).toHaveValue('');
+
+        await assertNoHorizontalOverflow(page, cfg.label);
+        errors.assertZeroErrors(cfg.label);
+      } finally {
+        await context.close();
+      }
+    }
+  });
 });

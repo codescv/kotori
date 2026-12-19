@@ -6,13 +6,16 @@ import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { FollowUpMessage, SentenceExplanation } from '@kotori/core';
 import { DEFAULT_SETTINGS } from '../../app/default-settings';
+import { HostProvider } from '../../host/HostContext';
+import { createMockPlatformHost } from '../../host/mock-host';
 import { CANNED_SPECS, explanationFor } from '../../host/mock/explanations';
 import { createTranslator } from '../../i18n';
 import { partitionVocabByChunk } from '../../lib/explanation';
+import { useBreakdownStore } from '../../stores/breakdown';
 import { useSettingsStore } from '../../stores/settings';
 import { useSnackbarStore } from '../../stores/snackbar';
 import { glyphAt, resetStores } from '../../test/utils';
-import { AiBreakdownPanel } from './AiBreakdownPanel';
+import { AiBreakdownPanel, BreakdownPanel } from './AiBreakdownPanel';
 import { computeAlignedChunkScrollTop } from './ChunkCard';
 import { FollowUpThread, renderLight } from './FollowUpThread';
 import { kanaToRomaji } from './romaji';
@@ -713,5 +716,131 @@ describe('FollowUpThread', () => {
     expect(container.textContent).not.toMatch(/[`*]/);
     expect(items[1]?.textContent).toBe('第二点');
     expect(container.textContent).toContain('普通行');
+  });
+
+  it('resets unsent draft and scroll-follow state when contextKey changes without remounting', () => {
+    const scroll = vi.fn();
+    const original = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = scroll;
+    try {
+      const onAsk = vi.fn();
+      const { rerender } = render(<FollowUpThread contextKey="bubble-1" thread={[]} pending={false} onAsk={onAsk} t={t} />);
+
+      // User asks a question on bubble-1 (arming scroll-follow), then types an unsent draft.
+      const input = screen.getByLabelText(t('followup.placeholder'));
+      fireEvent.change(input, { target: { value: '气泡1的追问' } });
+      fireEvent.submit(input.closest('form')!);
+      expect(onAsk).toHaveBeenCalledWith('气泡1的追问');
+
+      fireEvent.change(input, { target: { value: '气泡1未发送的草稿' } });
+      expect(input).toHaveValue('气泡1未发送的草稿');
+      scroll.mockClear();
+
+      // Switching contextKey to bubble-2 clears draft & disarms scroll-follow even if bubble-2 restores a persisted thread.
+      rerender(
+        <FollowUpThread
+          contextKey="bubble-2"
+          thread={[msg('a', 'user', 'q'), msg('b', 'model', 'a')]}
+          pending={false}
+          onAsk={onAsk}
+          t={t}
+        />,
+      );
+      expect(screen.getByLabelText(t('followup.placeholder'))).toHaveValue('');
+      expect(scroll).not.toHaveBeenCalled();
+
+      // Async thread restoration for bubble-2 still must not auto-scroll before user asks on bubble-2.
+      rerender(
+        <FollowUpThread
+          contextKey="bubble-2"
+          thread={[msg('a', 'user', 'q'), msg('b', 'model', 'a'), msg('c', 'model', 'a2')]}
+          pending={false}
+          onAsk={onAsk}
+          t={t}
+        />,
+      );
+      expect(scroll).not.toHaveBeenCalled();
+    } finally {
+      Element.prototype.scrollIntoView = original;
+    }
+  });
+
+  it('AiBreakdownPanel resets follow-up draft & scroll-follow on sentence switch while preserving draft on same-sentence clicks', () => {
+    const scroll = vi.fn();
+    const original = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = scroll;
+    try {
+      const bubble1 = explanationFor('こんばんは、星屑ラジオの時間です。', 'zh-CN');
+      const bubble2 = explanationFor('今夜も眠れないあなたに。', 'zh-CN');
+      const onFollowUp = vi.fn();
+      const { rerender } = render(
+        <AiBreakdownPanel explanation={bubble1} focusCharIndex={0} onFocusChange={() => {}} onFollowUp={onFollowUp} thread={[]} t={t} />,
+      );
+
+      // Ask once on bubble1 (arming scroll-follow), then leave an unsent draft.
+      const input1 = screen.getByLabelText(t('followup.placeholder'));
+      fireEvent.change(input1, { target: { value: '第一次追问' } });
+      fireEvent.submit(input1.closest('form')!);
+      fireEvent.change(input1, { target: { value: '气泡1未发送的草稿' } });
+      expect(input1).toHaveValue('气泡1未发送的草稿');
+
+      // Moving focus within the SAME sentence keeps the user's draft intact.
+      rerender(
+        <AiBreakdownPanel explanation={bubble1} focusCharIndex={4} onFocusChange={() => {}} onFollowUp={onFollowUp} thread={[]} t={t} />,
+      );
+      expect(screen.getByLabelText(t('followup.placeholder'))).toHaveValue('气泡1未发送的草稿');
+      scroll.mockClear();
+
+      // Switching directly to bubble2 (as raw manga BubbleSelectTool does via store.show) clears draft and disarms scroll-follow.
+      rerender(
+        <AiBreakdownPanel
+          explanation={bubble2}
+          focusCharIndex={0}
+          onFocusChange={() => {}}
+          onFollowUp={onFollowUp}
+          thread={[msg('m1', 'user', 'old'), msg('m2', 'model', 'ans')]}
+          t={t}
+        />,
+      );
+      expect(screen.getByLabelText(t('followup.placeholder'))).toHaveValue('');
+      expect(scroll).not.toHaveBeenCalled();
+    } finally {
+      Element.prototype.scrollIntoView = original;
+    }
+  });
+
+  it('BreakdownPanel resets follow-up draft across consecutive store.show() calls even for identical text', () => {
+    const host = createMockPlatformHost({ latencyMs: 0 });
+    const bubble1 = explanationFor('こんばんは、星屑ラジオの時間です。', 'zh-CN');
+    const bubble2 = explanationFor('今夜も眠れないあなたに。', 'zh-CN');
+    const source = { kind: 'manga' as const, volumeId: 'vol-hoshikuzu-raw-1', pageIndex: 1 };
+
+    act(() => {
+      useBreakdownStore.getState().show(bubble1, source, 0);
+    });
+    render(
+      <HostProvider host={host}>
+        <BreakdownPanel />
+      </HostProvider>,
+    );
+
+    const placeholder = t('followup.placeholder');
+    fireEvent.change(screen.getByLabelText(placeholder), { target: { value: '气泡1未发送的草稿' } });
+    expect(screen.getByLabelText(placeholder)).toHaveValue('气泡1未发送的草稿');
+
+    // Consecutive raw bubble crop switches to bubble2 -> draft clears.
+    act(() => {
+      useBreakdownStore.getState().show(bubble2, source, 0);
+    });
+    expect(screen.getByTestId('breakdown-sentence')).toHaveTextContent(/今夜.*も眠.*れないあなたに。/);
+    expect(screen.getByLabelText(placeholder)).toHaveValue('');
+
+    // Even a new crop that OCRs the exact same text (same explanation.id) starts a fresh session with empty draft.
+    fireEvent.change(screen.getByLabelText(placeholder), { target: { value: '气泡2草稿' } });
+    expect(screen.getByLabelText(placeholder)).toHaveValue('气泡2草稿');
+    act(() => {
+      useBreakdownStore.getState().show(bubble2, source, 0);
+    });
+    expect(screen.getByLabelText(placeholder)).toHaveValue('');
   });
 });

@@ -446,4 +446,66 @@ test.describe('@navigation-and-settings Navigation & Settings', () => {
       }
     });
   }
+
+  test('AI connection test ignores stale in-flight failure after editing API key or switching provider across themes and viewports', async ({
+    browser,
+    baseURL,
+  }) => {
+    for (const cfg of [
+      { preset: 'desktop' as const, theme: 'light', label: 'ai-test stale desktop light' },
+      { preset: 'desktop' as const, theme: 'dark', label: 'ai-test stale desktop dark' },
+      { preset: 'sidecar' as const, theme: 'light', label: 'ai-test stale sidecar light' },
+    ]) {
+      // latency=220 -> mock testAi takes 660ms, giving plenty of window to mutate the form while in flight.
+      const { context, page, errors } = await openPresetPage(
+        browser,
+        cfg.preset,
+        `/?tab=settings&latency=220&theme=${cfg.theme}`,
+        baseURL,
+      );
+      try {
+        const aiSection = page.getByTestId('settings-ai');
+        await expect(aiSection).toBeVisible();
+
+        const apiKeyInput = aiSection.locator('[data-testid="gemini-fields"] input').first();
+        const testBtn = aiSection.locator('.k-ai-form__actions button.k-btn--outlined');
+
+        // 1. Trigger test with invalid key, then immediately replace key before the 660ms response returns.
+        await apiKeyInput.fill('invalid');
+        await testBtn.click();
+        await expect(testBtn).toBeDisabled();
+
+        await apiKeyInput.fill('AIza-fresh-valid-key');
+        await expect(testBtn).toBeEnabled();
+        await expect(page.getByTestId('ai-test-result')).toHaveCount(0);
+
+        // Wait longer than the 660ms mock round-trip and confirm the stale 401 failure never overwrites the UI.
+        await page.waitForTimeout(950);
+        await expect(page.getByTestId('ai-test-result')).toHaveCount(0);
+
+        // 2. Testing the fresh valid key succeeds cleanly.
+        await testBtn.click();
+        const resultEl = page.getByTestId('ai-test-result');
+        await expect(resultEl).toBeVisible({ timeout: 5_000 });
+        await expect(resultEl).toHaveClass(/is-ok/);
+
+        // 3. Trigger another invalid-key test, then immediately switch provider to Vertex AI before completion.
+        await apiKeyInput.fill('invalid');
+        await expect(page.getByTestId('ai-test-result')).toHaveCount(0);
+        await testBtn.click();
+        await expect(testBtn).toBeDisabled();
+
+        await aiSection.getByRole('radio', { name: /Vertex AI/ }).click();
+        await expect(page.getByTestId('vertex-fields')).toBeVisible();
+        await expect(testBtn).toBeEnabled();
+        await page.waitForTimeout(950);
+        await expect(page.getByTestId('ai-test-result')).toHaveCount(0);
+
+        await assertNoHorizontalOverflow(page, cfg.label);
+        errors.assertZeroErrors(cfg.label);
+      } finally {
+        await context.close();
+      }
+    }
+  });
 });

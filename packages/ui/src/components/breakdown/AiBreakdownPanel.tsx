@@ -93,6 +93,8 @@ export interface AiBreakdownPanelProps {
   /** Duration of the source audio slice — enables `🗣 跟读` shadowing. */
   readonly audioDurationMs?: number | undefined;
   readonly bubblePreview?: BubbleCropPreview | undefined;
+  /** Optional session discriminator so repeated `show()` calls (even with identical text) reset transient per-sentence UI state. */
+  readonly sessionKey?: string | number | undefined;
   readonly t?: Translate;
   readonly className?: string | undefined;
 }
@@ -154,11 +156,13 @@ export function AiBreakdownPanel({
   onReplayAudio,
   audioDurationMs,
   bubblePreview,
+  sessionKey,
   t: tProp,
   className,
 }: AiBreakdownPanelProps) {
   const tHook = useT();
   const t = tProp ?? tHook;
+  const explanationKey = `${explanation.id}\u0000${explanation.sentence}${sessionKey !== undefined ? `\u0000${sessionKey}` : ''}`;
   const sel = useBreakdownSelection(explanation, focusCharIndex, onFocusChange);
   const enrichments = useVocabEnrichment(explanation.vocab);
   const { byChunk, orphans } = useMemo(() => partitionVocabByChunk(explanation), [explanation]);
@@ -199,7 +203,7 @@ export function AiBreakdownPanel({
     copySeqRef.current += 1;
     clearCopyTimer();
     setCopyState('idle');
-  }, [explanation.id, clearCopyTimer]);
+  }, [explanationKey, clearCopyTimer]);
   const copy = useCallback(() => {
     const seq = ++copySeqRef.current;
     void copyTextToClipboard(explanation.sentence).then((ok) => {
@@ -302,7 +306,7 @@ export function AiBreakdownPanel({
     return () => {
       if (raf !== undefined) cancelAnimationFrame(raf);
     };
-  }, [explanation.id]);
+  }, [explanationKey]);
   // Re-selecting chunk 1 (card tap, char tap, swipe back) returns to the top so
   // the sticky sentence, audio pills, translation and chunk 1 are all visible.
   const didMountRef = useRef(false);
@@ -328,7 +332,7 @@ export function AiBreakdownPanel({
   useEffect(() => {
     clearShadow();
     setShadowPhase('idle');
-  }, [explanation.id, clearShadow]);
+  }, [explanationKey, clearShadow]);
   const canShadow = Boolean(onReplayAudio) && audioDurationMs !== undefined && audioDurationMs > 0;
   const toggleShadow = useCallback(() => {
     if (!onReplayAudio || !audioDurationMs || audioDurationMs <= 0) return;
@@ -386,7 +390,13 @@ export function AiBreakdownPanel({
       onTouchEnd={handleTouchEnd}
       onTouchCancel={handleTouchCancel}
     >
-      {bubblePreview && <BubbleCropHeader preview={bubblePreview} t={t} />}
+      {bubblePreview && (
+        <BubbleCropHeader
+          key={`${explanationKey}:${bubblePreview.imageUrl}:${bubblePreview.rect.left},${bubblePreview.rect.top},${bubblePreview.rect.right},${bubblePreview.rect.bottom}`}
+          preview={bubblePreview}
+          t={t}
+        />
+      )}
       {/* Direct child of the scroll content so `position: sticky` keeps it in view. */}
       <div className="k-breakdown__sentence" data-testid="breakdown-sentence">
         <RubyText
@@ -537,7 +547,7 @@ export function AiBreakdownPanel({
         <div className="k-chunk-list" role="list">
           {explanation.chunks.map((chunk, i) => (
             <ChunkCard
-              key={`${explanation.id}:${chunk.id}`}
+              key={`${explanationKey}:${chunk.id}`}
               chunk={chunk}
               index={i}
               active={i === sel.activeChunkIndex}
@@ -592,7 +602,15 @@ export function AiBreakdownPanel({
       {onFollowUp && (
         <>
           <h3 className="k-breakdown__subhead">{t('followup.title')}</h3>
-          <FollowUpThread thread={thread} streamingText={streamingText} pending={followUpPending} onAsk={onFollowUp} t={t} />
+          <FollowUpThread
+            key={explanationKey}
+            contextKey={explanationKey}
+            thread={thread}
+            streamingText={streamingText}
+            pending={followUpPending}
+            onAsk={onFollowUp}
+            t={t}
+          />
         </>
       )}
     </div>
@@ -645,6 +663,7 @@ export function BreakdownPanel({ className }: { readonly className?: string | un
   const askFollowUp = useBreakdownStore((s) => s.askFollowUp);
   const retry = useBreakdownStore((s) => s.retry);
   const bubblePreview = useBreakdownStore((s) => s.bubblePreview);
+  const sessionSeq = useBreakdownStore((s) => s.sessionSeq);
   const audioReplayHandler = useBreakdownStore((s) => s.audioReplayHandler);
 
   const onFollowUp = useCallback((q: string) => void askFollowUp(host, q), [askFollowUp, host]);
@@ -696,6 +715,7 @@ export function BreakdownPanel({ className }: { readonly className?: string | un
         onReplayAudio={onReplayAudio}
         audioDurationMs={audioDurationMs}
         bubblePreview={request?.source.kind === 'manga' ? bubblePreview : undefined}
+        sessionKey={sessionSeq}
         t={t}
       />
     );

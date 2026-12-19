@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import type { AiSettings } from '@kotori/core';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import type { AiConnectionTestResult, AiSettings } from '@kotori/core';
 import { HostProvider } from '../../host/HostContext';
 import { createMockPlatformHost, type MockPlatformHost } from '../../host/mock-host';
 import { useSettingsStore } from '../../stores/settings';
@@ -56,6 +56,175 @@ describe('AiProviderForm — Gemini API key', () => {
     type('API Key', 'invalid');
     fireEvent.click(screen.getByRole('button', { name: '测试连接' }));
     expect(await screen.findByTestId('ai-test-result')).toHaveTextContent('连接失败');
+  });
+
+  it('ignores stale in-flight test result (and rejection) when API key is edited before completion', async () => {
+    const host = await setup();
+    const pending: Array<{ resolve: (r: AiConnectionTestResult) => void; reject: (err: Error) => void }> = [];
+    vi.spyOn(host.settings, 'testAi').mockImplementation(
+      () =>
+        new Promise<AiConnectionTestResult>((resolve, reject) => {
+          pending.push({ resolve, reject });
+        }),
+    );
+
+    type('API Key', 'invalid');
+    fireEvent.click(screen.getByRole('button', { name: '测试连接' }));
+    const testBtn = screen.getByRole('button', { name: /测试中|测试连接/ });
+    expect(testBtn).toBeDisabled();
+    expect(pending).toHaveLength(1);
+
+    // Edit API key while the invalid-key test is still in flight -> immediately resets testing & keeps result empty.
+    type('API Key', 'AIza-new-valid-key');
+    expect(screen.getByRole('button', { name: '测试连接' })).toBeEnabled();
+    expect(screen.queryByTestId('ai-test-result')).toBeNull();
+
+    // Stale 401 failure arrives late -> must be discarded without overwriting the UI.
+    await act(async () => {
+      pending[0]!.resolve({ ok: false, model: 'gemini-3.5-flash-lite', latencyMs: 360, message: '401 API key not valid' });
+      await Promise.resolve();
+    });
+    expect(screen.queryByTestId('ai-test-result')).toBeNull();
+    expect(screen.getByRole('button', { name: '测试连接' })).toBeEnabled();
+
+    // Same guard applies when a stale in-flight test rejects instead of resolving.
+    fireEvent.click(screen.getByRole('button', { name: '测试连接' }));
+    expect(pending).toHaveLength(2);
+    type('API Key', 'AIza-another-key');
+    await act(async () => {
+      pending[1]!.reject(new Error('network timeout'));
+      await Promise.resolve();
+    });
+    expect(screen.queryByTestId('ai-test-result')).toBeNull();
+  });
+
+  it('ignores stale test result on provider switch, reset, and out-of-order overlapping tests', async () => {
+    const host = await setup();
+    const pending: Array<{ resolve: (r: AiConnectionTestResult) => void }> = [];
+    vi.spyOn(host.settings, 'testAi').mockImplementation(
+      () =>
+        new Promise<AiConnectionTestResult>((resolve) => {
+          pending.push({ resolve });
+        }),
+    );
+
+    // 1. Slow invalid test #1 -> edit key -> fast valid test #2 finishes first -> stale #1 finishes later.
+    type('API Key', 'invalid');
+    fireEvent.click(screen.getByRole('button', { name: '测试连接' }));
+    expect(pending).toHaveLength(1);
+
+    type('API Key', 'AIza-valid-key');
+    fireEvent.click(screen.getByRole('button', { name: '测试连接' }));
+    expect(pending).toHaveLength(2);
+    expect(screen.getByRole('button', { name: /测试中/ })).toBeDisabled();
+
+    // Out-of-order: #2 resolves first -> shows success.
+    await act(async () => {
+      pending[1]!.resolve({ ok: true, model: 'gemini-3.5-flash-lite', latencyMs: 120, message: 'OK' });
+      await Promise.resolve();
+    });
+    expect(screen.getByTestId('ai-test-result')).toHaveTextContent('连接成功');
+
+    // Stale #1 resolves later -> must NOT overwrite #2's success.
+    await act(async () => {
+      pending[0]!.resolve({ ok: false, model: 'gemini-3.5-flash-lite', latencyMs: 500, message: '401 API key not valid' });
+      await Promise.resolve();
+    });
+    expect(screen.getByTestId('ai-test-result')).toHaveTextContent('连接成功');
+
+    // 2. Fast stale test #3 finishing while newer test #4 is still in flight must NOT clear #4's testing spinner.
+    type('API Key', 'invalid-2');
+    fireEvent.click(screen.getByRole('button', { name: '测试连接' }));
+    expect(pending).toHaveLength(3);
+    type('API Key', 'AIza-valid-2');
+    fireEvent.click(screen.getByRole('button', { name: '测试连接' }));
+    expect(pending).toHaveLength(4);
+    expect(screen.getByRole('button', { name: /测试中/ })).toBeDisabled();
+
+    await act(async () => {
+      pending[2]!.resolve({ ok: false, model: 'gemini-3.5-flash-lite', latencyMs: 100, message: '401 stale' });
+      await Promise.resolve();
+    });
+    // Still testing #4, and #3's failure was discarded.
+    expect(screen.getByRole('button', { name: /测试中/ })).toBeDisabled();
+    expect(screen.queryByTestId('ai-test-result')).toBeNull();
+
+    // 3. Switching provider while #4 is in flight discards #4's result too.
+    fireEvent.click(screen.getByRole('radio', { name: 'Vertex AI' }));
+    expect(screen.getByRole('button', { name: '测试连接' })).toBeEnabled();
+    await act(async () => {
+      pending[3]!.resolve({ ok: true, model: 'gemini-3.5-flash-lite', latencyMs: 200, message: 'OK' });
+      await Promise.resolve();
+    });
+    expect(screen.queryByTestId('ai-test-result')).toBeNull();
+
+    // 4. Clicking Reset while a test is in flight also discards its stale result.
+    fireEvent.click(screen.getByRole('radio', { name: 'Gemini API Key' }));
+    type('API Key', 'invalid-reset');
+    fireEvent.click(screen.getByRole('button', { name: '测试连接' }));
+    expect(pending).toHaveLength(5);
+    fireEvent.click(screen.getByRole('button', { name: '还原' }));
+    expect(screen.getByRole('button', { name: '测试连接' })).toBeEnabled();
+    await act(async () => {
+      pending[4]!.resolve({ ok: false, model: 'gemini-3.5-flash-lite', latencyMs: 200, message: '401 after reset' });
+      await Promise.resolve();
+    });
+    expect(screen.queryByTestId('ai-test-result')).toBeNull();
+  });
+
+  it('keeps test state on no-op radio clicks and Save, invalidates on external AI config change, and safely ignores post-unmount settlement', async () => {
+    const host = createMockPlatformHost({ latencyMs: 0 });
+    await useSettingsStore.getState().load(host);
+    const pending: Array<{ resolve: (r: AiConnectionTestResult) => void }> = [];
+    vi.spyOn(host.settings, 'testAi').mockImplementation(
+      () =>
+        new Promise<AiConnectionTestResult>((resolve) => {
+          pending.push({ resolve });
+        }),
+    );
+
+    const { unmount } = render(
+      <HostProvider host={host}>
+        <AiProviderForm />
+      </HostProvider>,
+    );
+
+    type('API Key', 'AIza-tested-key');
+    fireEvent.click(screen.getByRole('button', { name: '测试连接' }));
+    expect(pending).toHaveLength(1);
+
+    // Clicking the already-selected provider / target language is a no-op and must not cancel the in-flight test.
+    fireEvent.click(screen.getByRole('radio', { name: 'Gemini API Key' }));
+    fireEvent.click(screen.getByRole('radio', { name: '简体中文' }));
+    expect(screen.getByRole('button', { name: /测试中/ })).toBeDisabled();
+
+    await act(async () => {
+      pending[0]!.resolve({ ok: true, model: 'gemini-3.5-flash-lite', latencyMs: 110, message: 'OK' });
+      await Promise.resolve();
+    });
+    expect(screen.getByTestId('ai-test-result')).toHaveTextContent('连接成功');
+
+    // Saving the just-tested config keeps the green "连接成功" banner visible.
+    fireEvent.click(screen.getByRole('button', { name: '保存' }));
+    await waitFor(async () => expect((await host.settings.get()).ai.provider).toMatchObject({ apiKey: 'AIza-tested-key' }));
+    expect(screen.getByTestId('ai-test-result')).toHaveTextContent('连接成功');
+
+    // External host settings update with a different key while clean invalidates the previous test result.
+    await act(async () => {
+      await useSettingsStore.getState().update(host, {
+        ai: { provider: { provider: 'gemini-api', apiKey: 'AIza-external-change', apiVersion: 'v1beta' } },
+      });
+    });
+    expect(screen.queryByTestId('ai-test-result')).toBeNull();
+
+    // Unmounting while a test is in flight settles cleanly without throwing.
+    fireEvent.click(screen.getByRole('button', { name: '测试连接' }));
+    expect(pending).toHaveLength(2);
+    unmount();
+    await act(async () => {
+      pending[1]!.resolve({ ok: false, model: 'gemini-3.5-flash-lite', latencyMs: 200, message: 'late after unmount' });
+      await Promise.resolve();
+    });
   });
 });
 
