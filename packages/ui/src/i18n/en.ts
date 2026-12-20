@@ -222,6 +222,7 @@ export const en: Messages = {
   'manga.reader.bubbleStep': 'Bubble {current}/{total}',
   'manga.reader.ocrRunning': 'Recognising the bubble…',
   'manga.reader.saveBlock': 'Save as text block',
+  'manga.reader.savingBlock': 'Saving…',
   'manga.reader.saved': 'Saved to this page',
   'manga.guide.title': 'Read this page with me',
   'manga.guide.summary': 'Scene summary',

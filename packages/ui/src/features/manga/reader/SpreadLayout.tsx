@@ -77,7 +77,7 @@ export function SpreadLayout({ spread, page, mode, stage, fit, renderOverlay, on
       {slots.map((s) => (
         <div key={s.side} className={cx('k-spread__slot', !s.page && 'is-blank')} data-slot={s.side} style={{ width: s.w * scale, height: s.h * scale }}>
           {s.page && (
-            <PageCanvas page={s.page} width={s.w * scale} height={s.h * scale} onNaturalSize={onPageNaturalSize}>
+            <PageCanvas key={s.page.index} page={s.page} width={s.w * scale} height={s.h * scale} onNaturalSize={onPageNaturalSize}>
               {renderOverlay(s.page)}
             </PageCanvas>
           )}

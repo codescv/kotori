@@ -271,4 +271,115 @@ test.describe('@manga-reader Manga Reader', () => {
       }
     }
   });
+
+  for (const cfg of [
+    { preset: 'desktop' as const, theme: 'light', checkDarkToggle: true, label: 'desktop light/dark' },
+    { preset: 'sidecar' as const, theme: 'light', checkDarkToggle: false, label: 'sidecar light' },
+    { preset: 'mobile' as const, theme: 'dark', checkDarkToggle: false, label: 'mobile dark' },
+  ]) {
+    test(`raw manga BubbleSelectTool resets on page turn & locks rapid double-click save (${cfg.label})`, async ({
+      browser,
+      baseURL,
+    }) => {
+      // latency=160 -> mock ocrBubble + explain takes ~1440ms (5*160 + 4*160) and addBlocks takes ~160ms.
+      const { context, page, errors } = await openPresetPage(
+        browser,
+        cfg.preset,
+        `/?volume=vol-hoshikuzu-raw-1&latency=160&theme=${cfg.theme}`,
+        baseURL,
+      );
+      try {
+        await expect(page.getByTestId('manga-reader')).toBeVisible();
+        await expect(page.getByTestId('spread')).toHaveAttribute('data-page-indexes', '0');
+
+        // Navigate to page 3 (0-based index 3, 「行かなきゃ」 raw page) and enable bubble select tool.
+        await page.keyboard.press('ArrowLeft');
+        await page.keyboard.press('ArrowLeft');
+        await page.keyboard.press('ArrowLeft');
+        await expect(page.getByTestId('spread')).toHaveAttribute('data-page-indexes', '3');
+
+        await page.getByTestId('select-toggle').click();
+        const tool3 = page.getByTestId('select-tool-3');
+        await expect(tool3).toBeVisible();
+
+        const dragOverBubble = async (locator: typeof tool3) => {
+          const box = await locator.boundingBox();
+          expect(box).not.toBeNull();
+          await page.mouse.move(box!.x + box!.width * 0.78, box!.y + box!.height * 0.05);
+          await page.mouse.down();
+          await page.mouse.move(box!.x + box!.width * 0.92, box!.y + box!.height * 0.25, { steps: 4 });
+          await page.mouse.up();
+        };
+
+        // 1. In-flight OCR on page 3 -> immediately flip to page 4 -> selection & result vanish and never leak later.
+        await dragOverBubble(tool3);
+        await expect(tool3.locator('.k-select-tool__rect')).toBeVisible();
+        await expect(tool3.locator('.k-select-tool__result')).toBeVisible();
+
+        await page.keyboard.press('ArrowLeft');
+        await expect(page.getByTestId('spread')).toHaveAttribute('data-page-indexes', '4');
+        const tool4 = page.getByTestId('select-tool-4');
+        await expect(tool4).toBeVisible();
+        await expect(tool4.locator('.k-select-tool__rect')).toHaveCount(0);
+        await expect(tool4.locator('.k-select-tool__result')).toHaveCount(0);
+
+        // Wait well past mock ocrBubble + explain (~1440ms + image crop) to prove aborted OCR never leaks onto page 4.
+        await page.waitForTimeout(1750);
+        await expect(tool4.locator('.k-select-tool__rect')).toHaveCount(0);
+        await expect(tool4.locator('.k-select-tool__result')).toHaveCount(0);
+        await expect(page.getByTestId('ai-breakdown-panel')).toHaveCount(0);
+        await expect(page.getByTestId('block-overlay-4')).toHaveCount(0);
+
+        // 2. Return to page 3, complete OCR, then flip to page 4 -> completed popover, rect, and breakdown clear immediately.
+        await page.keyboard.press('ArrowRight');
+        await expect(page.getByTestId('spread')).toHaveAttribute('data-page-indexes', '3');
+        await dragOverBubble(tool3);
+        const saveBtn = page.getByTestId('select-tool-save-btn');
+        await expect(saveBtn).toBeVisible({ timeout: 10_000 });
+        await expect(tool3.locator('.k-select-tool__text')).toContainText('行かなきゃ');
+
+        await page.keyboard.press('ArrowLeft');
+        await expect(page.getByTestId('spread')).toHaveAttribute('data-page-indexes', '4');
+        await expect(tool4.locator('.k-select-tool__rect')).toHaveCount(0);
+        await expect(tool4.locator('.k-select-tool__result')).toHaveCount(0);
+        await expect(page.getByTestId('select-tool-save-btn')).toHaveCount(0);
+        await expect(page.getByTestId('ai-breakdown-panel')).toHaveCount(0);
+        await expect(page.getByTestId('block-overlay-4')).toHaveCount(0);
+
+        // 3. Return to page 3, complete OCR, rapidly double-click Save in the same turn -> locks immediately, writes exactly 1 block.
+        await page.keyboard.press('ArrowRight');
+        await expect(page.getByTestId('spread')).toHaveAttribute('data-page-indexes', '3');
+        await dragOverBubble(tool3);
+        await expect(saveBtn).toBeVisible({ timeout: 10_000 });
+        await expect(saveBtn).toBeEnabled();
+
+        // Dispatch two rapid clicks in one turn and read immediate in-flight locked state in the same evaluate (no CDP jitter).
+        const inFlightState = await saveBtn.evaluate(async (el) => {
+          const btn = el as HTMLButtonElement;
+          btn.click();
+          btn.click();
+          await new Promise<void>((r) => requestAnimationFrame(() => r()));
+          return { disabled: btn.disabled, ariaBusy: btn.getAttribute('aria-busy') };
+        });
+        expect(inFlightState).toEqual({ disabled: true, ariaBusy: 'true' });
+
+        await expect(saveBtn).toContainText(/Saved to this page|已保存到本页|このページに保存しました/, { timeout: 5_000 });
+        await expect(saveBtn).toBeDisabled();
+
+        // Wait past addBlocks latency and confirm exactly 1 block was written to page 3 and 0 to page 4.
+        await page.waitForTimeout(300);
+        await expect(page.locator('[data-testid="block-overlay-3"] .k-block')).toHaveCount(1);
+
+        if (cfg.checkDarkToggle) {
+          await page.emulateMedia({ colorScheme: 'dark' });
+          await assertNoHorizontalOverflow(page, `${cfg.label} dark`);
+          await page.emulateMedia({ colorScheme: 'light' });
+        }
+        await assertNoHorizontalOverflow(page, cfg.label);
+        errors.assertZeroErrors(cfg.label);
+      } finally {
+        await context.close();
+      }
+    });
+  }
 });

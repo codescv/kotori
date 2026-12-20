@@ -17,7 +17,7 @@ watches:
 - Library: `data-testid="volume-<id>"`, `data-testid="manga-series-chips"`, `data-testid="volume-cache-explain-<id>"`.
 - Reader chrome: `data-testid="manga-reader"`, `data-testid="toc-toggle"`, `data-testid="page-indicator"`, `data-testid="outlines-toggle"`, `data-testid="select-toggle"`, `data-testid="guide-toggle"`, `data-testid="reader-bottom-dock"`, `data-testid="immersive-page-hud"`.
 - Stage & navigation: `data-testid="zoompan"`, `data-testid="spread"`, `data-testid="webtoon"`, `data-testid="scrubber-preview"`, `data-testid="jump-return-btn"`, `data-testid="next-volume-banner"`, `data-testid="zoom-reset-pill"`.
-- Overlays & sheets: `data-testid="block-overlay-<index>"`, `data-testid="select-tool-<index>"`, `data-testid="manga-toc-sheet"`, `data-testid="cover-toggle"`, `data-testid="toc-page-<index>"`, `data-testid="page-guide"`, `data-testid="bottom-sheet-handle"`.
+- Overlays & sheets: `data-testid="block-overlay-<index>"`, `data-testid="select-tool-<index>"`, `data-testid="select-tool-save-btn"`, `data-testid="manga-toc-sheet"`, `data-testid="cover-toggle"`, `data-testid="toc-page-<index>"`, `data-testid="page-guide"`, `data-testid="bottom-sheet-handle"`.
 
 ## Shortcuts & Gestures
 - RTL (`spread-rtl` / `single-rtl`): `ArrowLeft` advances, `ArrowRight` goes back (LTR reverses).
@@ -34,6 +34,8 @@ watches:
 - On mobile (`390×844`), `AdaptiveSheet` renders `BottomSheet` (`data-snap="peek"` / `"expanded"`); expanding then collapsing or dismissing must leave body scroll unclamped/un-deadlocked.
 - Page scrubbers (`.k-reader__scrubber-row` in mobile dock, desktop reader, and TOC sheet) display start/end page bounds ordered by reading direction (`total`…`1` for RTL, `1`…`total` for LTR) and paint a `primary` `--k-scrub-pct` track fill from the reading-start edge (`to left` when `.is-rtl`, `to right` otherwise).
 - TOC dialogue count badges, jump-return pill, series filter chips, Page Guide notes, and no-cover placeholders render monochrome flat SVG icons (`<Icon />`) with zero color emojis.
+- Raw-manga `BubbleSelectTool` resets its selection rectangle, result popover, and aborts any in-flight `ocrBubble` request immediately on page turn (zero cross-page leak or mis-saved blocks).
+- `select-tool-save-btn` locks synchronously on first click (`disabled` + `aria-busy="true"` while `manga.addBlocks` is in flight) so rapid double-clicks write exactly one VLM block and errors unlock for retry.
 
 ## Gotchas
 - `BottomSheet` ignores scrim click dismissal for `350ms` after opening (`openedAtRef`) to prevent accidental tap-through from mobile touch taps.
@@ -43,6 +45,7 @@ watches:
 - `packages/ui/src/features/manga/MangaLibrary.tsx`
 - `packages/ui/src/features/manga/reader/Reader.tsx`
 - `packages/ui/src/features/manga/reader/BlockOverlay.tsx`
+- `packages/ui/src/features/manga/reader/BubbleSelectTool.tsx`
 - `packages/ui/src/features/manga/reader/PageCanvas.tsx`
 - `packages/ui/src/features/manga/reader/SpreadLayout.tsx`
 - `packages/ui/src/features/manga/reader/Webtoon.tsx`

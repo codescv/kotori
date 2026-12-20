@@ -329,7 +329,15 @@ export function Reader({ volumeId, onExit, onOpenVolume }: ReaderProps) {
       showSnackbar(t('common.error', { message: e instanceof Error ? e.message : String(e) }), { tone: 'error' });
     }
   };
-  const onPageUpdated = useCallback((p: MangaPage) => setPages((ps) => ps?.map((x) => (x.index === p.index ? p : x))), []);
+  const activeVolumeIdRef = useRef(volumeId);
+  activeVolumeIdRef.current = volumeId;
+  const onPageUpdated = useCallback(
+    (p: MangaPage) => {
+      if (activeVolumeIdRef.current !== volumeId) return;
+      setPages((ps) => ps?.map((x) => (x.index === p.index ? (p.blocks.length >= x.blocks.length ? p : x) : x)));
+    },
+    [volumeId],
+  );
 
   const sceneHint = volume ? (volume.seriesTitle ?? volume.title) : undefined;
   const cacheTarget = useMemo(() => ({ kind: 'manga' as const, volumeId, title: volume ? formatMangaVolumeTitle(volume) : undefined }), [volumeId, volume]);
@@ -411,9 +419,9 @@ export function Reader({ volumeId, onExit, onOpenVolume }: ReaderProps) {
 
   const renderOverlay = (page: MangaPage) => (
     <>
-      <BlockOverlay volumeId={volumeId} page={page} showOutlines={outlines} sceneHint={sceneHint} />
+      <BlockOverlay key={`blocks:${volumeId}:${page.index}`} volumeId={volumeId} page={page} showOutlines={outlines} sceneHint={sceneHint} />
       {guideOpen && guides.get(page.index) && <GuideMarkers result={guides.get(page.index)!} page={page} onPick={pickGuideBubble} />}
-      {selectTool && <BubbleSelectTool volumeId={volumeId} page={page} onPageUpdated={onPageUpdated} />}
+      {selectTool && <BubbleSelectTool key={`select:${volumeId}:${page.index}`} volumeId={volumeId} page={page} onPageUpdated={onPageUpdated} />}
     </>
   );
 

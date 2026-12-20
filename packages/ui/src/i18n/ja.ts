@@ -222,6 +222,7 @@ export const ja: Messages = {
   'manga.reader.bubbleStep': '吹き出し {current}/{total}',
   'manga.reader.ocrRunning': '吹き出しを認識中…',
   'manga.reader.saveBlock': 'テキストブロックとして保存',
+  'manga.reader.savingBlock': '保存中…',
   'manga.reader.saved': 'このページに保存しました',
   'manga.guide.title': 'このページを一緒に読む',
   'manga.guide.summary': '場面のあらすじ',

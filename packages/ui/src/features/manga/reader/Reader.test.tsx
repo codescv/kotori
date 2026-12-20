@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { HostProvider } from '../../../host/HostContext';
 import { createMockPlatformHost, type MockPlatformHost } from '../../../host/mock-host';
 import { MOBILE_PORTRAIT_QUERY } from '../../../hooks/useMediaQuery';
@@ -499,10 +499,21 @@ describe('Reader — Android default width-fit & touch gestures', () => {
 });
 
 describe('Reader — guide context, HUD & no bubble stepper', () => {
-  // jsdom never loads images: fire `load` asynchronously so the page-guide downscale proceeds.
+  // jsdom never loads images and lacks PointerEvent: polyfill both so bubble-select and page-guide run.
   const origSrc = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, 'src');
   const origGetContext = HTMLCanvasElement.prototype.getContext;
+  const origPointerEvent = window.PointerEvent;
   beforeAll(() => {
+    if (typeof window.PointerEvent === 'undefined') {
+      class PointerEventPolyfill extends MouseEvent {
+        readonly pointerId: number;
+        constructor(type: string, init: PointerEventInit = {}) {
+          super(type, init);
+          this.pointerId = init.pointerId ?? 1;
+        }
+      }
+      window.PointerEvent = PointerEventPolyfill as unknown as typeof PointerEvent;
+    }
     HTMLCanvasElement.prototype.getContext = (() => null) as typeof HTMLCanvasElement.prototype.getContext;
     Object.defineProperty(HTMLImageElement.prototype, 'src', {
       configurable: true,
@@ -518,6 +529,7 @@ describe('Reader — guide context, HUD & no bubble stepper', () => {
   afterAll(() => {
     HTMLCanvasElement.prototype.getContext = origGetContext;
     if (origSrc) Object.defineProperty(HTMLImageElement.prototype, 'src', origSrc);
+    window.PointerEvent = origPointerEvent;
   });
 
   it('does not render the sequential bubble stepper on the stage or in the breakdown header, and ignores [ / ] keys', async () => {
@@ -589,6 +601,81 @@ describe('Reader — guide context, HUD & no bubble stepper', () => {
     expect(screen.getByTestId('immersive-page-hud')).toHaveTextContent('2–3 / 10');
     key('f');
     expect(screen.queryByTestId('immersive-page-hud')).toBeNull();
+  });
+
+  it('resets raw-manga BubbleSelectTool state and aborts in-flight OCR when turning pages so previous results never leak or save to the next page', async () => {
+    const host = createMockPlatformHost({ latencyMs: 0 });
+    const rawVol = 'vol-hoshikuzu-raw-1';
+    const ocrSpy = vi.spyOn(host.ai, 'ocrBubble');
+    setup(host, rawVol);
+    await waitFor(() => expect(spread().dataset['pageIndexes']).toBe('0'));
+
+    // Navigate to page 3 (raw page with 「行かなきゃ」 bubble) and turn on bubble select tool.
+    key('ArrowLeft');
+    key('ArrowLeft');
+    key('ArrowLeft');
+    expect(spread().dataset['pageIndexes']).toBe('3');
+    fireEvent.click(screen.getByTestId('select-toggle'));
+
+    const tool3 = screen.getByTestId('select-tool-3');
+    tool3.getBoundingClientRect = () => ({ left: 0, top: 0, width: 1200, height: 1700, right: 1200, bottom: 1700, x: 0, y: 0, toJSON: () => ({}) });
+
+    // 1. Completed OCR on page 3 -> turn to page 4 -> selection box, result popover, and breakdown all clear.
+    fireEvent.pointerDown(tool3, { clientX: 1070, clientY: 370, button: 0, pointerId: 1 });
+    fireEvent.pointerMove(tool3, { clientX: 990, clientY: 140, pointerId: 1 });
+    fireEvent.pointerUp(tool3, { clientX: 980, clientY: 100, pointerId: 1 });
+    expect(await screen.findByText('行かなきゃ')).toBeInTheDocument();
+    expect(screen.getByTestId('select-tool-save-btn')).toBeEnabled();
+
+    key('ArrowLeft');
+    expect(spread().dataset['pageIndexes']).toBe('4');
+    const tool4 = screen.getByTestId('select-tool-4');
+    expect(tool4.querySelector('.k-select-tool__rect')).toBeNull();
+    expect(tool4.querySelector('.k-select-tool__result')).toBeNull();
+    expect(screen.queryByTestId('select-tool-save-btn')).toBeNull();
+    await waitFor(() => expect(useBreakdownStore.getState().isOpen).toBe(false));
+    expect((await host.manga.getPage(rawVol, 4)).blocks).toHaveLength(0);
+
+    // 2. In-flight OCR on page 4 -> immediately turn to page 5 -> AbortSignal fires and late response never leaks.
+    let inFlightSignal: AbortSignal | undefined;
+    let resolveStaleOcr: ((res: Awaited<ReturnType<typeof host.ai.ocrBubble>>) => void) | undefined;
+    ocrSpy.mockImplementationOnce(
+      (_req, opts) =>
+        new Promise((resolve) => {
+          inFlightSignal = opts?.signal;
+          resolveStaleOcr = resolve;
+        }),
+    );
+
+    tool4.getBoundingClientRect = () => ({ left: 0, top: 0, width: 1200, height: 1700, right: 1200, bottom: 1700, x: 0, y: 0, toJSON: () => ({}) });
+    fireEvent.pointerDown(tool4, { clientX: 780, clientY: 740, button: 0, pointerId: 2 });
+    fireEvent.pointerMove(tool4, { clientX: 560, clientY: 420, pointerId: 2 });
+    fireEvent.pointerUp(tool4, { clientX: 540, clientY: 400, pointerId: 2 });
+    await waitFor(() => expect(inFlightSignal).toBeDefined());
+    expect(inFlightSignal?.aborted).toBe(false);
+
+    key('ArrowLeft');
+    expect(spread().dataset['pageIndexes']).toBe('5');
+    expect(inFlightSignal?.aborted).toBe(true);
+    const tool5 = screen.getByTestId('select-tool-5');
+    expect(tool5.querySelector('.k-select-tool__rect')).toBeNull();
+    expect(tool5.querySelector('.k-select-tool__result')).toBeNull();
+
+    resolveStaleOcr?.({
+      volumeId: rawVol,
+      pageIndex: 4,
+      rect: { left: 540, top: 400, right: 780, bottom: 740 },
+      lines: ['俺は絶対に諦めないからな'],
+      text: '俺は絶対に諦めないからな',
+      vertical: true,
+      confidence: 0.93,
+      model: 'mock',
+      createdAt: Date.now(),
+    });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(tool5.querySelector('.k-select-tool__result')).toBeNull();
+    expect(useBreakdownStore.getState().isOpen).toBe(false);
+    expect((await host.manga.getPage(rawVol, 5)).blocks).toHaveLength(0);
   });
 });
 

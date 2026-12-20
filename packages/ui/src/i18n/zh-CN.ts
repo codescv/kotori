@@ -223,6 +223,7 @@ export const zhCN = {
   'manga.reader.bubbleStep': '气泡 {current}/{total}',
   'manga.reader.ocrRunning': '正在识别气泡…',
   'manga.reader.saveBlock': '保存为文本块',
+  'manga.reader.savingBlock': '正在保存…',
   'manga.reader.saved': '已保存到本页',
   'manga.guide.title': '陪读本页',
   'manga.guide.summary': '场景概要',

@@ -5,7 +5,7 @@
  * the recognised text as a `vlm` block via `manga.addBlocks`, after which it
  * behaves like a mokuro bubble.
  */
-import { useEffect, useRef, useState, type PointerEvent } from 'react';
+import { useLayoutEffect, useRef, useState, type PointerEvent } from 'react';
 import type { MangaBlock, MangaBubbleOcrResult, MangaPage, MangaRect } from '@kotori/core';
 import { Button } from '../../../components/m3/Button';
 import { CircularProgress } from '../../../components/m3/Progress';
@@ -50,14 +50,48 @@ export function BubbleSelectTool({ volumeId, page, onPageUpdated }: BubbleSelect
   const host = useHost();
   const t = useT();
   const targetLanguage = useSettingsStore((s) => s.settings.ai.targetLanguage);
+  const pageKey = `${volumeId}:${page.index}`;
+  const [boundPageKey, setBoundPageKey] = useState(pageKey);
   const [drag, setDrag] = useState<{ a: Point; b: Point } | null>(null);
   const [selection, setSelection] = useState<MangaRect | undefined>();
   const [status, setStatus] = useState<'idle' | 'running' | 'done' | 'error'>('idle');
   const [result, setResult] = useState<MangaBubbleOcrResult | undefined>();
   const [error, setError] = useState<string | undefined>();
+  const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
   const abort = useRef<AbortController | null>(null);
-  useEffect(() => () => abort.current?.abort(), []);
+  const latestPageKey = useRef(pageKey);
+  const latestVolumeId = useRef(volumeId);
+  const runSeq = useRef(0);
+  const saveSeq = useRef(0);
+  const savingRef = useRef(false);
+  const savedRef = useRef(false);
+
+  // Immediately clear stale selection/result UI if the component is reused across page/volume changes.
+  if (boundPageKey !== pageKey) {
+    setBoundPageKey(pageKey);
+    setDrag(null);
+    setSelection(undefined);
+    setStatus('idle');
+    setResult(undefined);
+    setError(undefined);
+    setSaving(false);
+    setSaved(false);
+  }
+
+  // Synchronously abort in-flight OCR and invalidate async transitions at DOM commit on page/volume change or unmount.
+  useLayoutEffect(() => {
+    latestPageKey.current = pageKey;
+    latestVolumeId.current = volumeId;
+    return () => {
+      runSeq.current += 1;
+      saveSeq.current += 1;
+      savingRef.current = false;
+      savedRef.current = false;
+      abort.current?.abort();
+      abort.current = null;
+    };
+  }, [pageKey, volumeId]);
 
   const toPage = (e: PointerEvent<HTMLDivElement>): Point => clientToPage(e.clientX, e.clientY, e.currentTarget.getBoundingClientRect(), page.width, page.height);
 
@@ -65,35 +99,73 @@ export function BubbleSelectTool({ volumeId, page, onPageUpdated }: BubbleSelect
     abort.current?.abort();
     const controller = new AbortController();
     abort.current = controller;
+    const seq = ++runSeq.current;
+    saveSeq.current += 1;
+    savingRef.current = false;
+    savedRef.current = false;
+    const targetVolumeId = volumeId;
+    const targetPageIndex = page.index;
+    const targetPageKey = pageKey;
     setStatus('running');
     setResult(undefined);
     setError(undefined);
+    setSaving(false);
     setSaved(false);
     try {
       const image = await cropPageImage(page.imageUrl, rect, page);
-      const res = await host.ai.ocrBubble({ volumeId, pageIndex: page.index, rect, image, explain: true, targetLanguage }, { signal: controller.signal });
-      if (controller.signal.aborted) return;
+      if (controller.signal.aborted || runSeq.current !== seq || latestPageKey.current !== targetPageKey) return;
+      const res = await host.ai.ocrBubble(
+        { volumeId: targetVolumeId, pageIndex: targetPageIndex, rect, image, explain: true, targetLanguage },
+        { signal: controller.signal },
+      );
+      if (controller.signal.aborted || runSeq.current !== seq || latestPageKey.current !== targetPageKey) return;
       setResult(res);
       setStatus('done');
-      const source = { kind: 'manga' as const, volumeId, pageIndex: page.index };
+      const source = { kind: 'manga' as const, volumeId: targetVolumeId, pageIndex: targetPageIndex };
       if (res.explanation) useBreakdownStore.getState().show(res.explanation, source, 0);
       else if (res.text.trim()) void useBreakdownStore.getState().open(host, { sentence: res.text, source, focusCharIndex: 0 });
     } catch (e) {
-      if (controller.signal.aborted || (e as { code?: string }).code === 'cancelled') return;
+      if (
+        controller.signal.aborted ||
+        runSeq.current !== seq ||
+        latestPageKey.current !== targetPageKey ||
+        (e as { code?: string } | null | undefined)?.code === 'cancelled'
+      ) {
+        return;
+      }
       setError(e instanceof Error ? e.message : String(e));
       setStatus('error');
+    } finally {
+      if (abort.current === controller) abort.current = null;
     }
   };
 
   const save = async (): Promise<void> => {
-    if (!result) return;
+    if (!result || savingRef.current || savedRef.current) return;
+    if (result.volumeId !== volumeId || result.pageIndex !== page.index) return;
+    if (!result.text.trim()) return;
+    const mySaveSeq = ++saveSeq.current;
+    const targetVolumeId = volumeId;
+    const targetPageIndex = page.index;
+    const targetPageKey = pageKey;
+    const block = blockFromOcr(result, page.blocks.length);
+    savingRef.current = true;
+    setSaving(true);
     try {
-      const updated = await host.manga.addBlocks(volumeId, page.index, [blockFromOcr(result, page.blocks.length)]);
+      const updated = await host.manga.addBlocks(targetVolumeId, targetPageIndex, [block]);
+      if (latestVolumeId.current === targetVolumeId) onPageUpdated(updated);
+      if (saveSeq.current !== mySaveSeq || latestPageKey.current !== targetPageKey) return;
+      savedRef.current = true;
       setSaved(true);
-      onPageUpdated(updated);
       showSnackbar(t('manga.reader.saved'));
     } catch (e) {
+      if (saveSeq.current !== mySaveSeq || latestPageKey.current !== targetPageKey) return;
       showSnackbar(t('common.error', { message: e instanceof Error ? e.message : String(e) }), { tone: 'error' });
+    } finally {
+      if (saveSeq.current === mySaveSeq && latestPageKey.current === targetPageKey) {
+        savingRef.current = false;
+        setSaving(false);
+      }
     }
   };
 
@@ -118,6 +190,7 @@ export function BubbleSelectTool({ volumeId, page, onPageUpdated }: BubbleSelect
         setSelection(rect);
         void run(rect);
       }}
+      onPointerCancel={() => setDrag(null)}
       onClick={(e) => e.stopPropagation()}
     >
       {!live && <div className="k-select-tool__hint">{t('manga.reader.selectHint')}</div>}
@@ -165,8 +238,23 @@ export function BubbleSelectTool({ volumeId, page, onPageUpdated }: BubbleSelect
                 </p>
                 {result.confidence !== undefined && <span className="k-muted k-label-medium">{Math.round(result.confidence * 100)}%</span>}
                 <div className="k-row">
-                  <Button variant="tonal" icon={saved ? 'check' : 'add'} disabled={saved || !result.text.trim()} onClick={() => void save()}>
-                    {saved ? t('manga.reader.saved') : t('manga.reader.saveBlock')}
+                  <Button
+                    variant="tonal"
+                    {...(saving ? {} : { icon: saved ? ('check' as const) : ('add' as const) })}
+                    disabled={saved || saving || !result.text.trim()}
+                    aria-busy={saving || undefined}
+                    data-testid="select-tool-save-btn"
+                    onClick={() => void save()}
+                  >
+                    {saving ? (
+                      <span className="k-row">
+                        <CircularProgress size={16} /> {t('manga.reader.savingBlock')}
+                      </span>
+                    ) : saved ? (
+                      t('manga.reader.saved')
+                    ) : (
+                      t('manga.reader.saveBlock')
+                    )}
                   </Button>
                 </div>
               </>
