@@ -34,7 +34,9 @@ import {
   buildNyaaRssUrl,
   buildNyaaSearchUrl,
   createSubtitleSearchClient,
+  downloadSourceDedupKey,
   isAjattEntryId,
+  isInFlightDownloadStatus,
   normalizeSubtitleSearchText,
   parseEpisodeName,
   parseMagnet,
@@ -702,6 +704,16 @@ export function createDownloadManager(ctx: HostContext, libs: DownloadLibraries)
             : source.kind === 'mokuro-moe'
               ? joinPath(dirs.manga, 'moe')
               : dirs.downloads);
+      const dedupKey = downloadSourceDedupKey(source, targetDir);
+      for (const existing of tasks.values()) {
+        if (isInFlightDownloadStatus(existing.status) && downloadSourceDedupKey(existing.source, existing.targetDir) === dedupKey) {
+          const prevReq = requests.get(existing.id);
+          if (request.autoImport && prevReq && !prevReq.autoImport) {
+            requests.set(existing.id, { ...prevReq, autoImport: true });
+          }
+          return existing;
+        }
+      }
       const task: DownloadTask = {
         id: uniqueId('dl', now),
         kind: kindOf(source),

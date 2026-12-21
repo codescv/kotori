@@ -13,6 +13,8 @@
  *   run through the real `@kotori/core` enrichment and click-to-lookup.
  */
 import {
+  downloadSourceDedupKey,
+  isInFlightDownloadStatus,
   KotoriError,
   type AiConnectionTestResult,
   type AiSettings,
@@ -150,6 +152,8 @@ export function createMockPlatformHost(options: MockHostOptions = {}): MockPlatf
   const explanationCache = new Map<string, SentenceExplanation>();
   const threads = new Map<Id, FollowUpMessage[]>();
   const tasks = new Map<Id, DownloadTask>();
+  const autoFetchInFlight = new Map<Id, Promise<DownloadTask[]>>();
+  const downloadStartInFlight = new Map<string, Promise<DownloadTask>>();
   let ticker: ReturnType<typeof setInterval> | undefined;
 
   const cacheKey = (sentence: string, lang: string): string => `${lang}\u0000${sentence}`;
@@ -526,20 +530,42 @@ export function createMockPlatformHost(options: MockHostOptions = {}): MockPlatf
         if (s) series.set(s.id, { ...s, lastWatchedEpisodeId: episodeId, lastWatchedAt: progress.updatedAt });
       },
       async autoFetchJimaku(seriesId, opts) {
-        track('anime.autoFetchJimaku');
-        await delay();
-        const s = getSeries(seriesId);
-        const entryId = opts?.entryId ?? s.jimakuEntryId ?? mockJimakuSearch(s.title)[0]?.id;
-        const entry = mockJimakuSearch(undefined).find((e) => e.id === entryId);
-        if (!entry) throw new KotoriError('not-found', `no Jimaku entry for ${s.title}`);
-        const files = mockJimakuFiles(entry.id).filter((f) => f.extension === 'ass');
-        const eps = [...episodes.values()].filter((e) => e.seriesId === seriesId);
-        const out: DownloadTask[] = [];
-        for (const ep of eps) {
-          const file = files.find((f) => f.episode === ep.parsedName.episode);
-          if (file) out.push(await host.downloads.start({ source: { kind: 'jimaku', entry, file, episodeId: ep.id, seriesId }, autoImport: true }));
+        const existing = autoFetchInFlight.get(seriesId);
+        if (existing) return existing;
+        const run = (async (): Promise<DownloadTask[]> => {
+          track('anime.autoFetchJimaku');
+          await delay();
+          const s = getSeries(seriesId);
+          const entryId = opts?.entryId ?? s.jimakuEntryId ?? mockJimakuSearch(s.title)[0]?.id;
+          const entry = mockJimakuSearch(undefined).find((e) => e.id === entryId);
+          if (!entry) throw new KotoriError('not-found', `no Jimaku entry for ${s.title}`);
+          const files = mockJimakuFiles(entry.id).filter((f) => f.extension === 'ass');
+          const eps = [...episodes.values()].filter((e) => e.seriesId === seriesId);
+          const activeJimaku = [...tasks.values()].filter(
+            (t) => t.source.kind === 'jimaku' && isInFlightDownloadStatus(t.status),
+          );
+          const out: DownloadTask[] = [];
+          for (const ep of eps) {
+            const file = files.find((f) => f.episode === ep.parsedName.episode);
+            if (!file) continue;
+            if (ep.subtitleTracks.some((tr) => tr.origin === 'jimaku' && tr.label === `Jimaku · ${file.name}`)) continue;
+            if (
+              activeJimaku.some(
+                (t) => t.source.kind === 'jimaku' && t.source.episodeId === ep.id && t.source.file.url === file.url,
+              )
+            ) {
+              continue;
+            }
+            out.push(await host.downloads.start({ source: { kind: 'jimaku', entry, file, episodeId: ep.id, seriesId }, autoImport: true }));
+          }
+          return out;
+        })();
+        autoFetchInFlight.set(seriesId, run);
+        try {
+          return await run;
+        } finally {
+          if (autoFetchInFlight.get(seriesId) === run) autoFetchInFlight.delete(seriesId);
         }
-        return out;
       },
     },
 
@@ -762,18 +788,40 @@ export function createMockPlatformHost(options: MockHostOptions = {}): MockPlatf
         return tasks.get(id) ?? notFound('task', id);
       },
       async start(req: DownloadRequest) {
-        track('downloads.start');
-        await delay();
         const src = req.source;
-        if (src.kind === 'torrent' && !capabilities.torrent) throw new KotoriError('unsupported', 'torrent engine not available on this host');
-        const kind = src.kind === 'torrent' ? 'torrent' : src.kind === 'jimaku' ? 'jimaku-subtitle' : src.kind === 'mokuro-moe' ? 'mokuro-volume' : 'http-file';
-        const title = req.title ?? (src.kind === 'torrent' ? (src.nyaa?.title ?? src.infoHash) : src.kind === 'jimaku' ? src.file.name : src.kind === 'mokuro-moe' ? src.volume.name : (src.fileName ?? src.url));
-        const totalBytes = src.kind === 'torrent' ? (src.nyaa?.sizeBytes ?? 1_000_000_000) : src.kind === 'jimaku' ? (src.file.sizeBytes ?? 40_000) : src.kind === 'mokuro-moe' ? (src.volume.sizeBytes ?? 80_000_000) : 10_000_000;
-        const now = Date.now();
-        const task: DownloadTask = { id: newId('task'), kind, source: src, title, status: 'queued', progress: 0, downloadedBytes: 0, totalBytes, speedBps: 0, targetDir: req.targetDir ?? settings.downloads.downloadDir, createdAt: now, updatedAt: now };
-        putTask(task);
-        ensureTicker();
-        return task;
+        const targetDir = req.targetDir ?? settings.downloads.downloadDir;
+        const dedupKey = downloadSourceDedupKey(src, targetDir);
+        const inFlight = downloadStartInFlight.get(dedupKey);
+        if (inFlight) return inFlight;
+        for (const existing of tasks.values()) {
+          if (isInFlightDownloadStatus(existing.status) && downloadSourceDedupKey(existing.source, existing.targetDir) === dedupKey) {
+            return existing;
+          }
+        }
+        const run = (async (): Promise<DownloadTask> => {
+          track('downloads.start');
+          await delay();
+          if (src.kind === 'torrent' && !capabilities.torrent) throw new KotoriError('unsupported', 'torrent engine not available on this host');
+          for (const existing of tasks.values()) {
+            if (isInFlightDownloadStatus(existing.status) && downloadSourceDedupKey(existing.source, existing.targetDir) === dedupKey) {
+              return existing;
+            }
+          }
+          const kind = src.kind === 'torrent' ? 'torrent' : src.kind === 'jimaku' ? 'jimaku-subtitle' : src.kind === 'mokuro-moe' ? 'mokuro-volume' : 'http-file';
+          const title = req.title ?? (src.kind === 'torrent' ? (src.nyaa?.title ?? src.infoHash) : src.kind === 'jimaku' ? src.file.name : src.kind === 'mokuro-moe' ? src.volume.name : (src.fileName ?? src.url));
+          const totalBytes = src.kind === 'torrent' ? (src.nyaa?.sizeBytes ?? 1_000_000_000) : src.kind === 'jimaku' ? (src.file.sizeBytes ?? 40_000) : src.kind === 'mokuro-moe' ? (src.volume.sizeBytes ?? 80_000_000) : 10_000_000;
+          const now = Date.now();
+          const task: DownloadTask = { id: newId('task'), kind, source: src, title, status: 'queued', progress: 0, downloadedBytes: 0, totalBytes, speedBps: 0, targetDir, createdAt: now, updatedAt: now };
+          putTask(task);
+          ensureTicker();
+          return task;
+        })();
+        downloadStartInFlight.set(dedupKey, run);
+        try {
+          return await run;
+        } finally {
+          if (downloadStartInFlight.get(dedupKey) === run) downloadStartInFlight.delete(dedupKey);
+        }
       },
       async pause(id) {
         await delay();

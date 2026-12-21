@@ -41,6 +41,8 @@ export {
   mergeNyaaItems,
   buildNyaaMagnet,
   parseMagnet,
+  downloadSourceDedupKey,
+  isInFlightDownloadStatus,
   // ai
   PROMPT_VERSION,
   explanationCacheKey,

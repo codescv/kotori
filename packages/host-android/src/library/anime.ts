@@ -29,6 +29,7 @@ import {
   compareNatural,
   createSubtitleSearchClient,
   detectSubtitleLanguageFromName,
+  isInFlightDownloadStatus,
   matchJimakuFilesToEpisodes,
   parseEpisodeName,
   parseSubtitle,
@@ -81,6 +82,7 @@ export interface AnimeLibrary extends AnimeApi {
 
 export interface AnimeLibraryHooks {
   readonly startDownload: (request: DownloadRequest) => Promise<DownloadTask>;
+  readonly listDownloads?: () => Promise<readonly DownloadTask[]>;
 }
 
 interface MediaScan {
@@ -141,6 +143,7 @@ function sortEpisodes(a: StoredEpisode, b: StoredEpisode): number {
 export function createAnimeLibrary(ctx: HostContext, hooks: AnimeLibraryHooks): AnimeLibrary {
   const { db, deps, dirs } = ctx;
   const cueCache = new Map<string, { stamp: string; parsed: ParsedSubtitleTrack }>();
+  const autoFetchInFlight = new Map<string, Promise<readonly DownloadTask[]>>();
   const subtitleClient = createSubtitleSearchClient({
     fetch: deps.fetch,
     jimakuApiKey: () => ctx.settings.current().anime.jimakuApiKey,
@@ -866,55 +869,81 @@ export function createAnimeLibrary(ctx: HostContext, hooks: AnimeLibraryHooks): 
       return progress.schedule(episodeId, value);
     },
     async autoFetchJimaku(seriesId, options) {
-      const series = await requireSeries(seriesId);
-      const anilistId = options?.anilistId ?? series.anilistId;
-      let entry: JimakuEntry | undefined;
-      const entryId = options?.entryId ?? series.jimakuEntryId;
-      if (entryId === undefined) {
-        const queryCandidates = [series.title, ...(options?.aliases ?? [])]
-          .map((s) => s.trim())
-          .filter((s, i, a) => s.length > 0 && a.indexOf(s) === i);
-        const found = await subtitleClient.searchEntries({
-          query: queryCandidates.join('|'),
-          ...(anilistId !== undefined ? { anilistId } : {}),
-        });
-        entry = found[0];
-      } else {
-        entry = { id: entryId, name: series.title, flags: { anime: true, unverified: false, external: false, movie: false, adult: false } };
-      }
-      if (entry === undefined) throw new KotoriError('not-found', `no Jimaku entry for "${series.title}"`);
-      const files = await subtitleClient.listFiles(entry.id);
-      const episodes = await Promise.all((await db.getAllFromIndex('episodes', 'bySeries', seriesId)).map(hydrate));
-      const matches = matchJimakuFilesToEpisodes(files, episodes);
-      const tasks: DownloadTask[] = [];
-      for (const episode of episodes) {
-        const file = matches.get(episode.id);
-        if (!file) continue;
-        if (episode.subtitleTracks.some((t) => t.origin === 'jimaku' && t.label === safeFileName(file.name))) continue;
-        tasks.push(
-          await hooks.startDownload({
-            source: { kind: 'jimaku', entry, file, episodeId: episode.id, seriesId },
-            title: file.name,
-            autoImport: true,
-          }),
-        );
-      }
-      if (tasks.length === 0) {
-        const pack = files.find((f) => f.archiveFormat === 'zip');
-        if (pack) {
+      const existing = autoFetchInFlight.get(seriesId);
+      if (existing) return existing;
+      const run = (async (): Promise<readonly DownloadTask[]> => {
+        const series = await requireSeries(seriesId);
+        const anilistId = options?.anilistId ?? series.anilistId;
+        let entry: JimakuEntry | undefined;
+        const entryId = options?.entryId ?? series.jimakuEntryId;
+        if (entryId === undefined) {
+          const queryCandidates = [series.title, ...(options?.aliases ?? [])]
+            .map((s) => s.trim())
+            .filter((s, i, a) => s.length > 0 && a.indexOf(s) === i);
+          const found = await subtitleClient.searchEntries({
+            query: queryCandidates.join('|'),
+            ...(anilistId !== undefined ? { anilistId } : {}),
+          });
+          entry = found[0];
+        } else {
+          entry = { id: entryId, name: series.title, flags: { anime: true, unverified: false, external: false, movie: false, adult: false } };
+        }
+        if (entry === undefined) throw new KotoriError('not-found', `no Jimaku entry for "${series.title}"`);
+        const files = await subtitleClient.listFiles(entry.id);
+        const episodes = await Promise.all((await db.getAllFromIndex('episodes', 'bySeries', seriesId)).map(hydrate));
+        const matches = matchJimakuFilesToEpisodes(files, episodes);
+        const existingTasks = hooks.listDownloads ? await hooks.listDownloads() : [];
+        const activeJimaku = existingTasks.filter((t) => t.source.kind === 'jimaku' && isInFlightDownloadStatus(t.status));
+        const hasActiveForEpisode = (episodeId: string, fileUrl: string): boolean =>
+          activeJimaku.some(
+            (t) => t.source.kind === 'jimaku' && t.source.episodeId === episodeId && t.source.file.url === fileUrl,
+          );
+        const hasActivePack = (fileUrl: string): boolean =>
+          activeJimaku.some(
+            (t) =>
+              t.source.kind === 'jimaku' &&
+              t.source.seriesId === seriesId &&
+              t.source.episodeId === undefined &&
+              t.source.file.url === fileUrl,
+          );
+        const tasks: DownloadTask[] = [];
+        for (const episode of episodes) {
+          const file = matches.get(episode.id);
+          if (!file) continue;
+          if (episode.subtitleTracks.some((t) => t.origin === 'jimaku' && t.label === safeFileName(file.name))) continue;
+          if (hasActiveForEpisode(episode.id, file.url)) continue;
           tasks.push(
             await hooks.startDownload({
-              source: { kind: 'jimaku', entry, file: pack, seriesId },
-              title: pack.name,
+              source: { kind: 'jimaku', entry, file, episodeId: episode.id, seriesId },
+              title: file.name,
               autoImport: true,
             }),
           );
         }
+        const needsSubs = episodes.some((episode) => !episode.subtitleTracks.some((t) => t.origin === 'jimaku'));
+        if (tasks.length === 0 && matches.size === 0 && needsSubs) {
+          const pack = files.find((f) => f.archiveFormat === 'zip');
+          if (pack && !hasActivePack(pack.url)) {
+            tasks.push(
+              await hooks.startDownload({
+                source: { kind: 'jimaku', entry, file: pack, seriesId },
+                title: pack.name,
+                autoImport: true,
+              }),
+            );
+          }
+        }
+        if (series.jimakuEntryId !== entry.id || (anilistId !== undefined && series.anilistId !== anilistId)) {
+          await db.put('series', { ...series, jimakuEntryId: entry.id, ...(anilistId !== undefined ? { anilistId } : {}) });
+        }
+        return tasks;
+      })();
+      autoFetchInFlight.set(seriesId, run);
+      try {
+        return await run;
+      } finally {
+        if (autoFetchInFlight.get(seriesId) === run) autoFetchInFlight.delete(seriesId);
       }
-      if (series.jimakuEntryId !== entry.id || (anilistId !== undefined && series.anilistId !== anilistId)) {
-        await db.put('series', { ...series, jimakuEntryId: entry.id, ...(anilistId !== undefined ? { anilistId } : {}) });
-      }
-      return tasks;
     },
     addTrackFromFile,
     flush: () => progress.flushAll(),

@@ -30,7 +30,7 @@ import type {
   Id,
   TorrentSeriesMetadata,
 } from '@kotori/core';
-import { isAjattEntryId, normalizeSubtitleSearchText, parseEpisodeName, parseMagnet, parseMokuroMoeListing } from '@kotori/core';
+import { downloadSourceDedupKey, isAjattEntryId, isInFlightDownloadStatus, normalizeSubtitleSearchText, parseEpisodeName, parseMagnet, parseMokuroMoeListing } from '@kotori/core';
 import type { DownloadRepository } from '../db/repositories';
 import { sanitizeFileName } from '../library/subtitle-store';
 import type { TorrentEngine, TorrentHandle } from './torrent-engine';
@@ -143,6 +143,15 @@ export class DownloadManager {
 
   async start(request: DownloadRequest): Promise<DownloadTask> {
     this.validate(request);
+    const targetDir = request.targetDir ?? this.defaultTargetDir(request.source);
+    const existing = this.findActiveDuplicate(request.source, targetDir);
+    if (existing) {
+      if (request.autoImport && !this.autoImport.get(existing.id)) {
+        this.autoImport.set(existing.id, true);
+        this.deps.repo.put(existing, true);
+      }
+      return existing;
+    }
     const now = this.now();
     const task: DownloadTask = {
       id: randomId(),
@@ -153,7 +162,7 @@ export class DownloadManager {
       progress: 0,
       downloadedBytes: 0,
       speedBps: 0,
-      targetDir: request.targetDir ?? this.defaultTargetDir(request.source),
+      targetDir,
       createdAt: now,
       updatedAt: now,
       ...(request.source.kind === 'jimaku' && request.source.file.sizeBytes !== undefined ? { totalBytes: request.source.file.sizeBytes } : {}),
@@ -254,6 +263,16 @@ export class DownloadManager {
   // -------------------------------------------------------------------------
 
   private readonly autoImport = new Map<Id, boolean>();
+
+  private findActiveDuplicate(source: DownloadSource, targetDir: string): DownloadTask | undefined {
+    const key = downloadSourceDedupKey(source, targetDir);
+    for (const task of this.tasks.values()) {
+      if (isInFlightDownloadStatus(task.status) && downloadSourceDedupKey(task.source, task.targetDir) === key) {
+        return task;
+      }
+    }
+    return undefined;
+  }
 
   private validate(request: DownloadRequest): void {
     const s = request.source;

@@ -377,6 +377,38 @@ describe('DownloadManager — jimaku', () => {
     const failed = await waitStatus(h.manager, task.id, 'failed');
     expect(failed.error).toMatch(/no \.ass/);
   });
+
+  it('deduplicates concurrent start() calls for the same in-flight Jimaku or HTTP source while allowing retries after failure', async () => {
+    const url = 'https://jimaku.test/files/Show - 01.ass';
+    const failUrl = 'https://jimaku.test/files/broken.ass';
+    const h = await harness({
+      routes: {
+        [url]: { body: '[Script Info]\nTitle: x\n', chunk: 4, delayMs: 25 },
+        [failUrl]: { body: 'nope', status: 500 },
+      },
+      episodes: [episode('ep1', 1)],
+    });
+    const req: DownloadRequest = {
+      source: { kind: 'jimaku', entry: jimakuEntry, file: jimakuFile('Show - 01.ass', url), episodeId: 'ep1', seriesId: 'series-1' },
+      autoImport: true,
+    };
+
+    const [t1, t2] = await Promise.all([h.manager.start(req), h.manager.start(req)]);
+    expect(t2.id).toBe(t1.id);
+    expect(h.manager.list()).toHaveLength(1);
+    await waitStatus(h.manager, t1.id, 'completed');
+
+    // Failed downloads are no longer in-flight, so starting again creates a fresh retry task.
+    const failReq: DownloadRequest = {
+      source: { kind: 'jimaku', entry: jimakuEntry, file: jimakuFile('broken.ass', failUrl), episodeId: 'ep1', seriesId: 'series-1' },
+      autoImport: true,
+    };
+    const f1 = await h.manager.start(failReq);
+    await waitStatus(h.manager, f1.id, 'failed');
+    const f2 = await h.manager.start(failReq);
+    expect(f2.id).not.toBe(f1.id);
+    await waitStatus(h.manager, f2.id, 'failed');
+  });
 });
 
 describe('DownloadManager — mokuro-moe', () => {

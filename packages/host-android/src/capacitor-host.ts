@@ -73,6 +73,7 @@ export async function createCapacitorPlatformHost(overrides: Partial<CapacitorHo
       if (!downloadManager) throw new Error('download manager not ready');
       return downloadManager.start(request);
     },
+    listDownloads: () => (downloadManager ? downloadManager.list() : Promise.resolve([])),
   });
   const mangaLib = createMangaLibrary(ctx);
   const dl = createDownloadManager(ctx, { anime: animeLib, manga: mangaLib });

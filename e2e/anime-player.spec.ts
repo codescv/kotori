@@ -289,4 +289,110 @@ test.describe('@anime-player Anime Player', () => {
       await context.close();
     }
   });
+
+  test('auto-fetch Jimaku and manual subtitle import lock on rapid double-clicks with zero duplicate tasks or tracks', async ({
+    browser,
+    baseURL,
+  }) => {
+    const { context, page, errors } = await openPresetPage(browser, 'desktop', '/?latency=220', baseURL);
+    try {
+      // 1. SeriesDetail: rapid double-click on auto-fetch Jimaku -> disabled + busy, creates exactly 3 tasks (not 6).
+      await page.getByTestId('series-series-kotori').click();
+      const autoBtn = page.getByTestId('series-auto-jimaku-btn');
+      await expect(autoBtn).toBeVisible();
+      await expect(autoBtn).toBeEnabled();
+
+      await autoBtn.evaluate((el) => {
+        (el as HTMLButtonElement).click();
+        (el as HTMLButtonElement).click();
+      });
+      await expect(autoBtn).toBeDisabled();
+      await expect(autoBtn).toHaveAttribute('aria-busy', 'true');
+      await expect(autoBtn).toBeEnabled({ timeout: 10_000 });
+
+      // Switch to Downloads -> Tasks and confirm exactly 3 Jimaku subtitle tasks were created (1 per episode, zero pairs).
+      const navItems = page.locator('nav .k-nav-item');
+      await navItems.nth(2).click();
+      await expect(page.getByTestId('downloads-tabpanel')).toHaveAttribute('data-active-tab', 'tasks');
+      const jimakuTasks = page.locator('.k-dl-task', { hasText: 'ことりの約束' });
+      await expect(jimakuTasks).toHaveCount(3);
+      const jimakuTitles = await jimakuTasks.locator('.k-dl-task__title').allTextContents();
+      expect(new Set(jimakuTitles).size).toBe(3);
+
+      // 2. Player SubtitleTrackMenu: rapid double-click on manual subtitle import -> locked, adds exactly 1 imported track.
+      await navItems.nth(0).click();
+      await page.locator('.k-list-item').first().click();
+      await expect(page.getByTestId('player')).toBeVisible();
+
+      const trackTrigger = page.locator('.k-player__header .k-menu-anchor button').first();
+      await trackTrigger.click();
+      const trackMenu = page.locator('[role="menu"]');
+      await assertWithinViewport(trackMenu, page, 'subtitle track menu before import');
+      await page.getByTestId('track-add-file').click();
+
+      const addDialog = page.getByTestId('add-subtitle-dialog');
+      await expect(addDialog).toBeVisible();
+      await addDialog.locator('.k-path-browser__entry', { hasText: 'Anime' }).dblclick();
+      await addDialog.locator('.k-path-browser__entry', { hasText: 'Natsuzora Diary' }).dblclick();
+      await addDialog.locator('.k-path-browser__entry', { hasText: '.ja.ass' }).click();
+
+      const confirmBtn = page.getByTestId('add-subtitle-confirm-btn');
+      const cancelBtn = page.getByTestId('add-subtitle-cancel-btn');
+      await expect(confirmBtn).toBeEnabled();
+
+      await confirmBtn.evaluate((el) => {
+        (el as HTMLButtonElement).click();
+        (el as HTMLButtonElement).click();
+      });
+      await expect(confirmBtn).toBeDisabled();
+      await expect(confirmBtn).toHaveAttribute('aria-busy', 'true');
+      await expect(cancelBtn).toBeDisabled();
+      await expect(addDialog).toHaveCount(0, { timeout: 10_000 });
+
+      // Reopen track menu and verify exactly ONE imported primary track exists (no duplicate).
+      await trackTrigger.click();
+      const primaryImported = page.locator('[role="menu"] [data-testid^="track-primary-"]', {
+        hasText: /Imported|导入|インポート/,
+      });
+      await expect(primaryImported).toHaveCount(1);
+      await page.keyboard.press('Escape');
+
+      await page.emulateMedia({ colorScheme: 'dark' });
+      await assertNoHorizontalOverflow(page, 'anime-player double-click locks dark');
+      await page.emulateMedia({ colorScheme: 'light' });
+      await assertNoHorizontalOverflow(page, 'anime-player double-click locks light');
+      errors.assertZeroErrors('anime-player double-click locks desktop');
+    } finally {
+      await context.close();
+    }
+
+    // Verify narrow sidecar (480x800) light & dark layout of SeriesDetail auto-Jimaku button & Add Subtitle dialog.
+    const narrow = await openPresetPage(browser, 'sidecar', '/?latency=160', baseURL);
+    try {
+      await narrow.page.getByTestId('series-series-kotori').click();
+      const narrowAutoBtn = narrow.page.getByTestId('series-auto-jimaku-btn');
+      await expect(narrowAutoBtn).toBeVisible();
+      await narrowAutoBtn.click();
+      await expect(narrowAutoBtn).toBeDisabled();
+      await assertNoHorizontalOverflow(narrow.page, 'series-detail auto-jimaku sidecar light');
+      await narrow.page.emulateMedia({ colorScheme: 'dark' });
+      await assertNoHorizontalOverflow(narrow.page, 'series-detail auto-jimaku sidecar dark');
+      await narrow.page.emulateMedia({ colorScheme: 'light' });
+      await expect(narrowAutoBtn).toBeEnabled({ timeout: 10_000 });
+
+      await narrow.page.locator('.k-list-item').first().click();
+      await expect(narrow.page.getByTestId('player')).toBeVisible();
+      await narrow.page.locator('.k-player__header .k-menu-anchor button').first().click();
+      await narrow.page.getByTestId('track-add-file').click();
+      await expect(narrow.page.getByTestId('add-subtitle-dialog')).toBeVisible();
+      await assertNoHorizontalOverflow(narrow.page, 'add-subtitle-dialog sidecar light');
+      await narrow.page.emulateMedia({ colorScheme: 'dark' });
+      await assertNoHorizontalOverflow(narrow.page, 'add-subtitle-dialog sidecar dark');
+      await narrow.page.emulateMedia({ colorScheme: 'light' });
+      await narrow.page.getByTestId('add-subtitle-cancel-btn').click();
+      narrow.errors.assertZeroErrors('anime-player double-click locks sidecar');
+    } finally {
+      await narrow.context.close();
+    }
+  });
 });

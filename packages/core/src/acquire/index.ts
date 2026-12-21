@@ -15,3 +15,4 @@ export * from './nyaa';
 export * from './jimaku';
 export * from './ajatt';
 export * from './mokuro-moe';
+export * from './dedup';

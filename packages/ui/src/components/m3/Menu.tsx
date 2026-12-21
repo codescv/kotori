@@ -12,6 +12,7 @@ export interface MenuItem {
   readonly icon?: IconName;
   readonly onSelect: () => void;
   readonly disabled?: boolean;
+  readonly busy?: boolean;
   readonly selected?: boolean;
   readonly testId?: string | undefined;
 }
@@ -297,7 +298,9 @@ export function Menu({ trigger, items, align = 'end', placement = 'auto', classN
             data-testid={it.testId}
             className={cx('k-menu__item', it.selected && 'is-selected')}
             disabled={it.disabled}
+            aria-busy={it.busy || undefined}
             onClick={() => {
+              if (it.disabled) return;
               setOpen(false);
               it.onSelect();
             }}

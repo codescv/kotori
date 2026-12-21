@@ -541,4 +541,97 @@ describe('SeriesDetail & EditSeriesDialog', () => {
       }
     });
   });
+
+  describe('autoFetchJimaku in-flight lock', () => {
+    it('synchronously locks series-auto-jimaku-btn on rapid double-clicks, shows busy state, and unlocks on error for retry', async () => {
+      const host = createMockPlatformHost({ latencyMs: 0 });
+      await useAnimeStore.getState().loadSeries(host);
+
+      type AutoTasks = Awaited<ReturnType<typeof host.anime.autoFetchJimaku>>;
+      let resolveFirst!: (tasks: AutoTasks) => void;
+      let rejectSecond!: (err: Error) => void;
+      let call = 0;
+      const autoSpy = vi.spyOn(host.anime, 'autoFetchJimaku').mockImplementation(() => {
+        call += 1;
+        if (call === 1) {
+          return new Promise<AutoTasks>((res) => {
+            resolveFirst = res;
+          });
+        }
+        if (call === 2) {
+          return new Promise<AutoTasks>((_res, rej) => {
+            rejectSecond = rej;
+          });
+        }
+        return Promise.resolve([]);
+      });
+
+      render(
+        <HostProvider host={host}>
+          <SeriesDetail seriesId="series-kotori" />
+        </HostProvider>,
+      );
+
+      const btn = await screen.findByTestId('series-auto-jimaku-btn');
+      expect(btn).toBeEnabled();
+      expect(btn).toHaveTextContent('自动获取 Jimaku 字幕');
+
+      // Rapid double-click within the same tick before React finishes disabling the button.
+      fireEvent.click(btn);
+      fireEvent.click(btn);
+
+      expect(autoSpy).toHaveBeenCalledTimes(1);
+      expect(autoSpy).toHaveBeenCalledWith('series-kotori');
+      expect(btn).toBeDisabled();
+      expect(btn).toHaveAttribute('aria-busy', 'true');
+      expect(btn).toHaveTextContent('正在获取字幕…');
+
+      // Third click while disabled is ignored.
+      fireEvent.click(btn);
+      expect(autoSpy).toHaveBeenCalledTimes(1);
+
+      // Resolve first fetch -> button re-enables and snackbar reports task count.
+      await act(async () => {
+        resolveFirst([
+          {
+            id: 'dl-1',
+            kind: 'jimaku-subtitle',
+            source: { kind: 'http', url: 'https://example.invalid/1.ass' },
+            title: 'ep1.ass',
+            status: 'queued',
+            progress: 0,
+            downloadedBytes: 0,
+            speedBps: 0,
+            targetDir: '/tmp',
+            createdAt: 1,
+            updatedAt: 1,
+          },
+        ]);
+        await Promise.resolve();
+      });
+
+      await waitFor(() => expect(btn).toBeEnabled());
+      expect(btn).not.toHaveAttribute('aria-busy');
+      expect(btn).toHaveTextContent('自动获取 Jimaku 字幕');
+      expect(useSnackbarStore.getState().queue.at(-1)?.text).toContain('1');
+
+      // Failure unlocks cleanly so the user can retry.
+      fireEvent.click(btn);
+      expect(autoSpy).toHaveBeenCalledTimes(2);
+      expect(btn).toBeDisabled();
+
+      await act(async () => {
+        rejectSecond(new Error('Jimaku 503'));
+        await Promise.resolve();
+      });
+
+      await waitFor(() => expect(btn).toBeEnabled());
+      expect(useSnackbarStore.getState().queue.at(-1)?.tone).toBe('error');
+      expect(useSnackbarStore.getState().queue.at(-1)?.text).toContain('Jimaku 503');
+
+      fireEvent.click(btn);
+      await waitFor(() => expect(autoSpy).toHaveBeenCalledTimes(3));
+      await waitFor(() => expect(btn).toBeEnabled());
+    });
+  });
 });

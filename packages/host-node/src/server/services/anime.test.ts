@@ -599,4 +599,76 @@ describe('NodeAnimeService — animeRoots folder detection, split consolidation 
     expect(afterRedownload).toHaveLength(2);
     expect(afterRedownload.some((e) => e.filePath === ep1Path)).toBe(true);
   });
+
+  it('autoFetchJimaku coalesces concurrent calls per series and avoids duplicating in-flight episode downloads', async () => {
+    const showDir = join(dir, 'Videos', 'ConcurrentJimaku');
+    await mkdir(showDir, { recursive: true });
+    for (let i = 1; i <= 3; i++) {
+      await writeFile(join(showDir, `Show - 0${i}.mkv`), new Uint8Array(256));
+    }
+
+    let searchCalls = 0;
+    let listCalls = 0;
+    let releaseDownload!: () => void;
+    const downloadGate = new Promise<void>((res) => {
+      releaseDownload = res;
+    });
+    const assBody = '[Script Info]\nTitle: Test\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\nDialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,こんにちは\n';
+
+    const customCtx = await createServerContext(
+      { host: '127.0.0.1', port: 0, dataDir: join(dir, 'data-jimaku'), openBrowser: false },
+      {
+        fetch: async (input) => {
+          const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+          if (url.includes('/api/entries/search')) {
+            searchCalls += 1;
+            await new Promise((r) => setTimeout(r, 30));
+            return Response.json([{ id: 77, name: 'ConcurrentJimaku', flags: { anime: true } }]);
+          }
+          if (url.includes('/api/entries/77/files')) {
+            listCalls += 1;
+            return Response.json([
+              { name: 'Show - 01.ass', url: 'https://jimaku.cc/f/01.ass' },
+              { name: 'Show - 02.ass', url: 'https://jimaku.cc/f/02.ass' },
+              { name: 'Show - 03.ass', url: 'https://jimaku.cc/f/03.ass' },
+              { name: 'Show - Season Pack.zip', url: 'https://jimaku.cc/f/pack.zip' },
+            ]);
+          }
+          if (url.startsWith('https://jimaku.cc/f/')) {
+            await downloadGate;
+            return new Response(assBody, { status: 200, headers: { 'content-length': String(Buffer.byteLength(assBody)) } });
+          }
+          return new Response('not found', { status: 404 });
+        },
+        ffmpeg: null,
+        adc: async () => 'token',
+        home: dir,
+      },
+    );
+
+    try {
+      await customCtx.host.settings.update({ anime: { jimakuApiKey: 'test-key' } });
+      const series = await customCtx.host.anime.importSeries({ path: showDir });
+
+      // Fire two concurrent autoFetchJimaku calls before the search resolves.
+      const [first, second] = await Promise.all([
+        customCtx.host.anime.autoFetchJimaku(series.id),
+        customCtx.host.anime.autoFetchJimaku(series.id),
+      ]);
+
+      expect(searchCalls).toBe(1);
+      expect(listCalls).toBe(1);
+      expect(first).toHaveLength(3);
+      expect(second.map((t) => t.id)).toEqual(first.map((t) => t.id));
+      expect(customCtx.downloads.list()).toHaveLength(3);
+
+      // A sequential second call while those 3 downloads are still in-flight must create 0 duplicates and NOT trigger the .zip pack.
+      const third = await customCtx.host.anime.autoFetchJimaku(series.id);
+      expect(third).toHaveLength(0);
+      expect(customCtx.downloads.list()).toHaveLength(3);
+    } finally {
+      releaseDownload();
+      await customCtx.close();
+    }
+  });
 });

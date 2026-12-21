@@ -356,6 +356,55 @@ describe('downloads', () => {
     expect((await t.host.anime.getSeries(series.id)).jimakuEntryId).toBe(9);
   });
 
+  it('autoFetchJimaku and downloads.start deduplicate concurrent in-flight requests', async () => {
+    let releaseSub!: () => void;
+    const subGate = new Promise<void>((res) => {
+      releaseSub = res;
+    });
+    let searchCalls = 0;
+    const t = await host(async (url) => {
+      if (url.includes('/api/entries/search')) {
+        searchCalls += 1;
+        await new Promise((r) => setTimeout(r, 20));
+        return Response.json([{ id: 12, name: 'Show', flags: { anime: true } }]);
+      }
+      if (url.includes('/api/entries/12/files')) {
+        return Response.json([
+          { name: 'Show - 01.ass', url: 'https://jimaku.cc/f/01.ass' },
+          { name: 'Show - 02.ass', url: 'https://jimaku.cc/f/02.ass' },
+        ]);
+      }
+      if (url.startsWith('https://jimaku.cc/f/')) {
+        await subGate;
+        return new Response(fixtureBytes('subs/sample.ja.ass'));
+      }
+      return new Response('', { status: 404 });
+    });
+    try {
+      const root = 'file:///sdcard/Anime/ShowDedup';
+      await t.fs.writeFile(`${root}/Show - 01.mkv`, new Uint8Array(4));
+      await t.fs.writeFile(`${root}/Show - 02.mkv`, new Uint8Array(4));
+      await t.host.settings.update({ anime: { jimakuApiKey: 'jk' } });
+      const series = await t.host.anime.importSeries({ path: root });
+
+      const [r1, r2] = await Promise.all([
+        t.host.anime.autoFetchJimaku(series.id),
+        t.host.anime.autoFetchJimaku(series.id),
+      ]);
+      expect(searchCalls).toBe(1);
+      expect(r1).toHaveLength(2);
+      expect(r2.map((x) => x.id)).toEqual(r1.map((x) => x.id));
+      expect(await t.host.downloads.list()).toHaveLength(2);
+
+      // Re-invoking while tasks are still in-flight creates zero duplicate tasks.
+      const r3 = await t.host.anime.autoFetchJimaku(series.id);
+      expect(r3).toHaveLength(0);
+      expect(await t.host.downloads.list()).toHaveLength(2);
+    } finally {
+      releaseSub();
+    }
+  });
+
   it('restores persisted tasks; interrupted ones come back paused', async () => {
     const t = await host(() => new Response(pngHeader(1, 1)));
     const task = await t.host.downloads.start({ source: { kind: 'http', url: 'https://example.com/p.png' }, autoImport: false });

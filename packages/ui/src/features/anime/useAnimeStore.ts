@@ -3,15 +3,21 @@
  * invalidated by `library-changed` (scope `anime`) host events.
  */
 import { create } from 'zustand';
-import type { AnimeEpisode, AnimeSeries, Id, PlatformHost } from '@kotori/core';
+import type { AnimeEpisode, AnimeSeries, DownloadTask, Id, PlatformHost } from '@kotori/core';
 
 export interface AnimeState {
   readonly series: readonly AnimeSeries[] | undefined;
   readonly episodes: Readonly<Record<Id, readonly AnimeEpisode[]>>;
+  readonly autoJimakuPending: ReadonlySet<Id>;
   readonly loading: boolean;
   readonly error: string | undefined;
   loadSeries(host: PlatformHost): Promise<void>;
   loadEpisodes(host: PlatformHost, seriesId: Id): Promise<void>;
+  /**
+   * Synchronously lock and run `host.anime.autoFetchJimaku(seriesId)`.
+   * Returns `undefined` when a fetch for `seriesId` is already in flight.
+   */
+  autoFetchJimaku(host: PlatformHost, seriesId: Id): Promise<readonly DownloadTask[] | undefined>;
   /** Immediately evict a removed series from cached `series` and `episodes` without firing 404 requests. */
   forgetSeries(seriesId: Id): void;
   /** Immediately evict a removed episode from cached `episodes` and update its parent series count. */
@@ -30,6 +36,7 @@ const isNotFoundError = (e: unknown): boolean =>
 export const useAnimeStore = create<AnimeState>()((set, get) => ({
   series: undefined,
   episodes: {},
+  autoJimakuPending: new Set<Id>(),
   loading: false,
   error: undefined,
   async loadSeries(host) {
@@ -54,6 +61,22 @@ export const useAnimeStore = create<AnimeState>()((set, get) => ({
         return;
       }
       set({ error: msg(e) });
+    }
+  },
+  async autoFetchJimaku(host, seriesId) {
+    if (get().autoJimakuPending.has(seriesId)) return undefined;
+    const next = new Set(get().autoJimakuPending);
+    next.add(seriesId);
+    set({ autoJimakuPending: next });
+    try {
+      return await host.anime.autoFetchJimaku(seriesId);
+    } finally {
+      set((s) => {
+        if (!s.autoJimakuPending.has(seriesId)) return s;
+        const after = new Set(s.autoJimakuPending);
+        after.delete(seriesId);
+        return { autoJimakuPending: after };
+      });
     }
   },
   forgetSeries(seriesId) {
@@ -104,6 +127,6 @@ export const useAnimeStore = create<AnimeState>()((set, get) => ({
     await Promise.all(toReload.map((id) => get().loadEpisodes(host, id)));
   },
   reset() {
-    set({ series: undefined, episodes: {}, loading: false, error: undefined });
+    set({ series: undefined, episodes: {}, autoJimakuPending: new Set<Id>(), loading: false, error: undefined });
   },
 }));

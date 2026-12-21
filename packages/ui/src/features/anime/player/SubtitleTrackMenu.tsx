@@ -3,7 +3,7 @@
  * embedded stream (when `capabilities.embeddedSubtitles`), add a subtitle
  * file (path browser / picker), or auto-fetch from Jimaku.
  */
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { AnimeEpisode, AnimeSettings, SubtitleTrack } from '@kotori/core';
 import { PathBrowser } from '../../../components/PathBrowser';
 import { Button } from '../../../components/m3/Button';
@@ -11,10 +11,12 @@ import { cx } from '../../../components/m3/cx';
 import { Dialog } from '../../../components/m3/Dialog';
 import { IconButton } from '../../../components/m3/IconButton';
 import { Menu, type MenuHeading, type MenuItem } from '../../../components/m3/Menu';
+import { LinearProgress } from '../../../components/m3/Progress';
 import { useHost } from '../../../host/HostContext';
 import { getCurrentTranslator, type MessageKey, type Translate } from '../../../i18n';
 import { useSettingsStore } from '../../../stores/settings';
 import { showSnackbar } from '../../../stores/snackbar';
+import { useAnimeStore } from '../useAnimeStore';
 
 type FuriganaMode = NonNullable<AnimeSettings['furiganaMode']>;
 const FURIGANA_MODES: readonly FuriganaMode[] = ['all', 'tap', 'off'];
@@ -124,10 +126,76 @@ export function SubtitleTrackMenu({
   const caps = host.info.capabilities;
   const furiganaMode = useSettingsStore((s) => s.settings.anime.furiganaMode ?? 'all');
   const updateSettings = useSettingsStore((s) => s.update);
+  const autoJimakuFetching = useAnimeStore((s) => s.autoJimakuPending.has(episode.seriesId));
   const [addOpen, setAddOpen] = useState(false);
   const [path, setPath] = useState('');
+  const [importingSub, setImportingSub] = useState(false);
+  const importingSubRef = useRef(false);
+  const mountedRef = useRef(true);
+  const importSeqRef = useRef(0);
   const current = episode.subtitleTracks.find((x) => x.id === trackId);
   const currentSecondary = secondaryTrackId ? episode.subtitleTracks.find((x) => x.id === secondaryTrackId) : undefined;
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      importSeqRef.current += 1;
+      importingSubRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    importSeqRef.current += 1;
+    importingSubRef.current = false;
+    setImportingSub(false);
+    setAddOpen(false);
+    setPath('');
+  }, [episode.id]);
+
+  const closeAddDialog = (): void => {
+    if (importingSubRef.current) return;
+    setAddOpen(false);
+    setPath('');
+  };
+
+  const handleAutoJimaku = async (): Promise<void> => {
+    try {
+      const tasks = await useAnimeStore.getState().autoFetchJimaku(host, episode.seriesId);
+      if (tasks === undefined) return;
+      showSnackbar(t('anime.series.autoJimakuStarted', { count: tasks.length }));
+    } catch (e: unknown) {
+      showSnackbar(errMsg(e), { tone: 'error' });
+    }
+  };
+
+  const handleImportSubtitle = async (): Promise<void> => {
+    if (!path || importingSubRef.current) return;
+    importingSubRef.current = true;
+    setImportingSub(true);
+    const seq = ++importSeqRef.current;
+    const selectedPath = path;
+    const fileName = selectedPath.split(/[\\/]/).pop() ?? selectedPath;
+    try {
+      const track = await host.anime.addSubtitleTrack(episode.id, {
+        path: selectedPath,
+        fileName,
+        ...(/\.ja\.|日本語|jpn/i.test(fileName) ? { language: 'ja' } : {}),
+      });
+      if (!mountedRef.current || importSeqRef.current !== seq) return;
+      setPath('');
+      setAddOpen(false);
+      onTracksChanged({ primary: track.id });
+    } catch (e: unknown) {
+      if (!mountedRef.current || importSeqRef.current !== seq) return;
+      showSnackbar(errMsg(e), { tone: 'error' });
+    } finally {
+      if (importSeqRef.current === seq) {
+        importingSubRef.current = false;
+        if (mountedRef.current) setImportingSub(false);
+      }
+    }
+  };
 
   const setFuriganaMode = (mode: FuriganaMode): void => {
     if (mode === furiganaMode) return;
@@ -205,16 +273,24 @@ export function SubtitleTrackMenu({
       },
     });
   }
-  items.push({ key: '__add', label: t('player.addFile'), icon: 'add', onSelect: () => setAddOpen(true) });
+  items.push({
+    key: '__add',
+    testId: 'track-add-file',
+    label: t('player.addFile'),
+    icon: 'add',
+    onSelect: () => {
+      setPath('');
+      setAddOpen(true);
+    },
+  });
   items.push({
     key: '__jimaku',
-    label: t('player.autoJimaku'),
+    testId: 'track-auto-jimaku',
+    label: autoJimakuFetching ? t('anime.series.autoJimakuFetching') : t('player.autoJimaku'),
     icon: 'cloud',
-    onSelect: () =>
-      void host.anime
-        .autoFetchJimaku(episode.seriesId)
-        .then((tasks) => showSnackbar(t('anime.series.autoJimakuStarted', { count: tasks.length })))
-        .catch((e: unknown) => showSnackbar(errMsg(e), { tone: 'error' })),
+    disabled: autoJimakuFetching,
+    busy: autoJimakuFetching,
+    onSelect: () => void handleAutoJimaku(),
   });
 
   return (
@@ -273,33 +349,28 @@ export function SubtitleTrackMenu({
       </Menu>
       <Dialog
         open={addOpen}
-        onClose={() => setAddOpen(false)}
+        onClose={closeAddDialog}
         title={t('player.addFile')}
         wide
+        data-testid="add-subtitle-dialog"
         actions={
           <>
-            <Button variant="text" onClick={() => setAddOpen(false)}>
+            <Button variant="text" disabled={importingSub} onClick={closeAddDialog} data-testid="add-subtitle-cancel-btn">
               {t('common.cancel')}
             </Button>
             <Button
-              disabled={!path}
-              onClick={() => {
-                const fileName = path.split('/').pop() ?? path;
-                host.anime
-                  .addSubtitleTrack(episode.id, { path, fileName, ...(/\.ja\.|日本語|jpn/i.test(fileName) ? { language: 'ja' } : {}) })
-                  .then((track) => {
-                    setAddOpen(false);
-                    onTracksChanged({ primary: track.id });
-                  })
-                  .catch((e: unknown) => showSnackbar(errMsg(e), { tone: 'error' }));
-              }}
+              disabled={!path || importingSub}
+              aria-busy={importingSub || undefined}
+              data-testid="add-subtitle-confirm-btn"
+              onClick={() => void handleImportSubtitle()}
             >
-              {t('common.import')}
+              {importingSub ? t('common.importing') : t('common.import')}
             </Button>
           </>
         }
       >
         <PathBrowser value={path} onChange={setPath} select="file" accept={['srt', 'ass', 'ssa', 'vtt']} />
+        {importingSub && <LinearProgress />}
       </Dialog>
     </>
   );

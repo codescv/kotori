@@ -36,6 +36,7 @@ export function SeriesDetail({ seriesId }: { readonly seriesId: string }) {
   const series = useAnimeStore((s) => s.series?.find((x) => x.id === seriesId));
   const episodes = useAnimeStore((s) => s.episodes[seriesId]);
   const loadEpisodes = useAnimeStore((s) => s.loadEpisodes);
+  const autoJimakuFetching = useAnimeStore((s) => s.autoJimakuPending.has(seriesId));
   const [aniMeta, setAniMeta] = useState<AniListMediaInfo | undefined>();
   const [suggestedMeta, setSuggestedMeta] = useState<AniListMediaInfo | undefined>();
   const [dismissedSuggestion, setDismissedSuggestion] = useState(false);
@@ -125,6 +126,16 @@ export function SeriesDetail({ seriesId }: { readonly seriesId: string }) {
     const store = useAiCacheStore.getState();
     for (const ep of episodes) store.start(host, episodeCacheTarget(ep));
     showSnackbar(t('aiCache.seasonQueued', { count: episodes.length }));
+  };
+
+  const handleAutoJimaku = async (): Promise<void> => {
+    try {
+      const tasks = await useAnimeStore.getState().autoFetchJimaku(host, seriesId);
+      if (tasks === undefined) return;
+      showSnackbar(t('anime.series.autoJimakuStarted', { count: tasks.length }));
+    } catch (e: unknown) {
+      showSnackbar(errMsg(e), { tone: 'error' });
+    }
   };
 
   const handleRemoveSeries = async (): Promise<void> => {
@@ -275,14 +286,12 @@ export function SeriesDetail({ seriesId }: { readonly seriesId: string }) {
             <Button
               variant="tonal"
               icon="cloud"
-              onClick={() =>
-                void host.anime
-                  .autoFetchJimaku(seriesId)
-                  .then((tasks) => showSnackbar(t('anime.series.autoJimakuStarted', { count: tasks.length })))
-                  .catch((e: unknown) => showSnackbar(errMsg(e), { tone: 'error' }))
-              }
+              disabled={autoJimakuFetching}
+              aria-busy={autoJimakuFetching || undefined}
+              data-testid="series-auto-jimaku-btn"
+              onClick={() => void handleAutoJimaku()}
             >
-              {t('anime.series.autoJimaku')}
+              {autoJimakuFetching ? t('anime.series.autoJimakuFetching') : t('anime.series.autoJimaku')}
             </Button>
             <Button variant="tonal" icon="cacheAi" onClick={cacheWholeSeason} disabled={!episodes || episodes.length === 0} title={t('aiCache.tooltip')} data-testid="series-cache-explain-all">
               {t('aiCache.actionSeason')}
