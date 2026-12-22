@@ -356,6 +356,37 @@ describe('downloads', () => {
     expect((await t.host.anime.getSeries(series.id)).jimakuEntryId).toBe(9);
   });
 
+  it('autoFetchJimaku persists entry.anilistId and skips episodes already having a jimaku track with a different filename', async () => {
+    let listFileName = 'Show - 01.ass';
+    const t = await host((url) => {
+      if (url.includes('/api/entries/search')) {
+        return Response.json([{ id: 15, name: 'Show', anilist_id: 98765, flags: { anime: true } }]);
+      }
+      if (url.includes('/api/entries/15/files')) {
+        return Response.json([{ name: listFileName, url: `https://jimaku.cc/f/${encodeURIComponent(listFileName)}` }]);
+      }
+      if (url.startsWith('https://jimaku.cc/f/')) return new Response(fixtureBytes('subs/sample.ja.ass'));
+      return new Response('', { status: 404 });
+    });
+    const root = 'file:///sdcard/Anime/ShowAnilist';
+    await t.fs.writeFile(`${root}/Show - 01.mkv`, new Uint8Array(4));
+    await t.host.settings.update({ anime: { jimakuApiKey: 'jk' } });
+    const series = await t.host.anime.importSeries({ path: root });
+
+    const first = await t.host.anime.autoFetchJimaku(series.id);
+    expect(first).toHaveLength(1);
+    await waitFor(t.host, first[0]?.id ?? '', 'completed');
+
+    const updated = await t.host.anime.getSeries(series.id);
+    expect(updated.jimakuEntryId).toBe(15);
+    expect(updated.anilistId).toBe(98765);
+
+    // Even if Jimaku now exposes a differently named file for episode 1, episode already has an origin='jimaku' track.
+    listFileName = 'Show - 01 [v2].ass';
+    const second = await t.host.anime.autoFetchJimaku(series.id);
+    expect(second).toHaveLength(0);
+  });
+
   it('autoFetchJimaku and downloads.start deduplicate concurrent in-flight requests', async () => {
     let releaseSub!: () => void;
     const subGate = new Promise<void>((res) => {

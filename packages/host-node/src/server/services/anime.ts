@@ -15,15 +15,23 @@ import type {
   DownloadTask,
   HostEvent,
   Id,
-  JimakuEntry,
   ParsedSubtitleTrack,
   SubtitleFormat,
   SubtitleTrack,
 } from '@kotori/core';
-import { createSubtitleSearchClient, detectSubtitleFormat, detectSubtitleLanguageFromName, isInFlightDownloadStatus, matchJimakuFilesToEpisodes, parseEpisodeName, parseSubtitle } from '@kotori/core';
+import {
+  createAutoFetchJimakuCoordinator,
+  createSubtitleSearchClient,
+  detectSubtitleFormat,
+  detectSubtitleLanguageFromName,
+  isSafeExternalSidecarName,
+  isUnclaimedSidecarStem,
+  parseSubtitle,
+  resolveDefaultSubtitleTrackId,
+} from '@kotori/core';
 import type { Repositories } from '../../db/repositories';
 import { transaction, type Database } from '../../db/sqlite';
-import { SUBTITLE_EXTENSIONS, VIDEO_EXTENSIONS, scanAnimeFolder, stemMatches, type ScannedSeries } from '../../library/anime-scanner';
+import { SUBTITLE_EXTENSIONS, VIDEO_EXTENSIONS, scanAnimeFolder, type ScannedSeries } from '../../library/anime-scanner';
 import type { SubtitleStore } from '../../library/subtitle-store';
 import { compatCachePathFor } from '../../media/compat-remux';
 import { extractSubtitleStream, isFatalSpawnError, probeStreams, type FfmpegPaths } from '../../media/ffmpeg';
@@ -62,7 +70,6 @@ export interface NodeAnimeService extends AnimeApi {
 }
 
 const EXT_BY_FORMAT: Readonly<Record<SubtitleFormat, string>> = { ass: '.ass', srt: '.srt', vtt: '.vtt' };
-const FORMAT_RANK: Readonly<Record<SubtitleFormat, number>> = { vtt: 0, ass: 1, srt: 2 };
 const EXCLUDED_PATHS_KEY = 'excluded_anime_paths';
 const EXCLUDED_EPISODE_PATHS_KEY = 'excluded_episode_paths';
 
@@ -97,7 +104,6 @@ export function createAnimeService(deps: AnimeServiceDeps): NodeAnimeService {
   const now = deps.now ?? Date.now;
   const cueCache = new LruCache<string, ParsedSubtitleTrack>(32);
   const probes = new Set<Promise<void>>();
-  const autoFetchInFlight = new Map<Id, Promise<DownloadTask[]>>();
   const subtitleClient = createSubtitleSearchClient({
     fetch: deps.fetch,
     jimakuApiKey: () => deps.settings.get().anime.jimakuApiKey,
@@ -299,49 +305,14 @@ export function createAnimeService(deps: AnimeServiceDeps): NodeAnimeService {
   function ensureDefaultTrack(episodeId: Id, addedExternalIds?: ReadonlySet<Id>): void {
     const tracks = repos.tracks.listByEpisode(episodeId).filter((t) => t.filePath || t.origin === 'embedded');
     if (tracks.length === 0) return;
-    const prefs = deps.settings.get().anime.preferredSubtitleLanguages;
-    function rank(t: SubtitleTrack): number {
-      const i = t.language ? prefs.indexOf(t.language) : -1;
-      const langRank = (i < 0 ? 100 : i) * 10;
-      const unextractedRank = t.origin === 'embedded' && !t.filePath ? 500 : 0;
-      const formatRank = FORMAT_RANK[t.format] ?? 9;
-      return langRank + unextractedRank + formatRank;
+    const currentDefault = tracks.find((t) => t.isDefault);
+    if (repos.tracks.hasDefault(episodeId) && !currentDefault) return;
+    const nextId = resolveDefaultSubtitleTrackId(tracks, deps.settings.get().anime.preferredSubtitleLanguages, {
+      ...(addedExternalIds ? { addedExternalIds } : {}),
+    });
+    if (nextId !== undefined && nextId !== currentDefault?.id) {
+      repos.tracks.setDefault(episodeId, nextId);
     }
-    if (repos.tracks.hasDefault(episodeId)) {
-      const currentDefault = tracks.find((t) => t.isDefault);
-      if (!currentDefault) return;
-      const playable = tracks.filter((t) => t.origin !== 'embedded' || Boolean(t.filePath));
-      if (currentDefault.language === undefined) {
-        const best = [...playable].sort((a, b) => rank(a) - rank(b))[0];
-        if (best && best.id !== currentDefault.id && rank(best) < rank(currentDefault)) {
-          repos.tracks.setDefault(episodeId, best.id);
-        }
-        return;
-      }
-      if (
-        addedExternalIds &&
-        addedExternalIds.size > 0 &&
-        currentDefault.origin === 'external' &&
-        currentDefault.format === 'srt'
-      ) {
-        const addedVtt = playable
-          .filter(
-            (t) =>
-              addedExternalIds.has(t.id) &&
-              t.origin === 'external' &&
-              t.format === 'vtt' &&
-              t.language === currentDefault.language,
-          )
-          .sort((a, b) => rank(a) - rank(b))[0];
-        if (addedVtt && addedVtt.id !== currentDefault.id && rank(addedVtt) < rank(currentDefault)) {
-          repos.tracks.setDefault(episodeId, addedVtt.id);
-        }
-      }
-      return;
-    }
-    const ranked = [...tracks].sort((a, b) => rank(a) - rank(b));
-    const best = ranked[0];
-    if (best) repos.tracks.setDefault(episodeId, best.id);
   }
 
   /** Background AniList cover & metadata enrichment (saves poster.jpg like Fushi when possible). */
@@ -867,7 +838,6 @@ export function createAnimeService(deps: AnimeServiceDeps): NodeAnimeService {
         const videoDir = dirname(epFileAbs);
         const targetVideoName = basename(epFileAbs);
         const targetStem = fileStem(targetVideoName);
-        const targetEpNum = parseEpisodeName(targetVideoName).episode;
 
         // Capture video stat before deleting so we can also remove any compat-remux cache file.
         let compatCachePath: string | undefined;
@@ -901,16 +871,11 @@ export function createAnimeService(deps: AnimeServiceDeps): NodeAnimeService {
                 otherVideoNames.add(basename(sibAbs));
               }
             }
+            const otherVideoStems = [...otherVideoNames].map(fileStem);
             for (const entry of entries) {
               if (!entry.isFile()) continue;
               if (SUBTITLE_EXTENSIONS[extname(entry.name).toLowerCase()] === undefined) continue;
-              const subStem = fileStem(entry.name);
-              if (!stemMatches(subStem, targetStem)) continue;
-              const claimedByOther = [...otherVideoNames].some((otherName) => {
-                const otherStem = fileStem(otherName);
-                return stemMatches(subStem, otherStem) && otherStem.length >= targetStem.length;
-              });
-              if (claimedByOther) continue;
+              if (!isUnclaimedSidecarStem(fileStem(entry.name), targetStem, otherVideoStems)) continue;
               siblingSidecarsToDelete.push(resolve(join(videoDir, entry.name)));
             }
           } catch {
@@ -918,28 +883,14 @@ export function createAnimeService(deps: AnimeServiceDeps): NodeAnimeService {
           }
         }
 
-        const isSafeExternalSidecarForEpisode = (subPath: string, fromDbTrack: boolean): boolean => {
-          if (dirname(subPath) !== videoDir) return false;
-          const subName = basename(subPath);
-          const subStem = fileStem(subName);
-          if (stemMatches(subStem, targetStem)) {
-            const claimedByOther = [...otherVideoNames].some((otherName) => {
-              const otherStem = fileStem(otherName);
-              return stemMatches(subStem, otherStem) && otherStem.length >= targetStem.length;
-            });
-            return !claimedByOther;
-          }
-          if (fromDbTrack && targetEpNum !== undefined) {
-            const subEpNum = parseEpisodeName(subName).episode;
-            if (subEpNum === targetEpNum) {
-              const claimedByOther = [...otherVideoNames].some(
-                (otherName) => stemMatches(subStem, fileStem(otherName)) || parseEpisodeName(otherName).episode === subEpNum,
-              );
-              return !claimedByOther;
-            }
-          }
-          return false;
-        };
+        const isSafeExternalSidecarForEpisode = (subPath: string, fromDbTrack: boolean): boolean =>
+          dirname(subPath) === videoDir &&
+          isSafeExternalSidecarName({
+            subFileName: basename(subPath),
+            targetVideoName,
+            otherVideoNames,
+            fromDbTrack,
+          });
 
         // Persist exclusion before deleting DB rows when keeping files on disk so scans never resurrect it.
         if (!deleteFiles) {
@@ -1111,69 +1062,18 @@ export function createAnimeService(deps: AnimeServiceDeps): NodeAnimeService {
       repos.episodes.saveProgress(episodeId, progress);
       repos.series.touchWatched(ep.seriesId, episodeId, progress.updatedAt || now());
     },
-    async autoFetchJimaku(seriesId, options) {
-      const existing = autoFetchInFlight.get(seriesId);
-      if (existing) return existing;
-      const run = (async (): Promise<DownloadTask[]> => {
-        const series = requireSeries(seriesId);
-        let entryId = options?.entryId ?? series.jimakuEntryId;
-        const anilistId = options?.anilistId ?? series.anilistId;
-        let entry: JimakuEntry | undefined;
-        if (entryId === undefined) {
-          const queryCandidates = [series.title, ...(options?.aliases ?? [])]
-            .map((s) => s.trim())
-            .filter((s, i, a) => s.length > 0 && a.indexOf(s) === i);
-          const results = await subtitleClient.searchEntries({
-            query: queryCandidates.join('|'),
-            ...(anilistId !== undefined ? { anilistId } : {}),
-          });
-          entry = results[0];
-          if (!entry) throw new KotoriError('not-found', `No Jimaku entry found for "${series.title}"`);
-          entryId = entry.id;
-        }
-        repos.series.setJimaku(seriesId, entryId, entry?.anilistId ?? anilistId);
-        const files = await subtitleClient.listFiles(entryId);
-        const resolvedEntry: JimakuEntry = entry ?? { id: entryId, name: series.title, flags: { anime: true, unverified: false, external: false, movie: false, adult: false } };
-        const episodes = repos.episodes.listBySeries(seriesId);
-        const matches = matchJimakuFilesToEpisodes(files, episodes);
-        const tasks: DownloadTask[] = [];
-        const manager = deps.downloads();
-        const activeJimaku = manager
-          .list()
-          .filter((t) => t.source.kind === 'jimaku' && isInFlightDownloadStatus(t.status));
-        const hasActiveForEpisode = (episodeId: Id, fileUrl: string): boolean =>
-          activeJimaku.some(
-            (t) => t.source.kind === 'jimaku' && t.source.episodeId === episodeId && t.source.file.url === fileUrl,
-          );
-        const hasActivePack = (fileUrl: string): boolean =>
-          activeJimaku.some(
-            (t) =>
-              t.source.kind === 'jimaku' &&
-              t.source.seriesId === seriesId &&
-              t.source.episodeId === undefined &&
-              t.source.file.url === fileUrl,
-          );
-        for (const ep of episodes) {
-          const file = matches.get(ep.id);
-          if (!file || ep.subtitleTracks.some((t) => t.origin === 'jimaku') || hasActiveForEpisode(ep.id, file.url)) continue;
-          tasks.push(await manager.start({ source: { kind: 'jimaku', entry: resolvedEntry, file, episodeId: ep.id, seriesId }, autoImport: true, title: `${series.title} · ${file.name}` }));
-        }
-        const needsSubs = episodes.some((ep) => !ep.subtitleTracks.some((t) => t.origin === 'jimaku'));
-        if (tasks.length === 0 && matches.size === 0 && needsSubs) {
-          const pack = files.find((f) => f.archiveFormat === 'zip');
-          if (pack && !hasActivePack(pack.url)) {
-            tasks.push(await manager.start({ source: { kind: 'jimaku', entry: resolvedEntry, file: pack, seriesId }, autoImport: true, title: `${series.title} · ${pack.name}` }));
-          }
-        }
-        return tasks;
-      })();
-      autoFetchInFlight.set(seriesId, run);
-      try {
-        return await run;
-      } finally {
-        if (autoFetchInFlight.get(seriesId) === run) autoFetchInFlight.delete(seriesId);
-      }
-    },
+    autoFetchJimaku: createAutoFetchJimakuCoordinator({
+      client: subtitleClient,
+      getSeries: requireSeries,
+      listEpisodes: (seriesId) => repos.episodes.listBySeries(seriesId),
+      listDownloads: () => deps.downloads().list(),
+      startDownload: (request) => deps.downloads().start(request),
+      formatTitle: (series, file) => `${series.title} · ${file.name}`,
+      persistSeriesMeta: ({ series, entryId, anilistId }) => {
+        repos.series.setJimaku(series.id, entryId, anilistId);
+      },
+      persistSeriesMetaTiming: 'before-list',
+    }),
     mediaPath(episodeId) {
       return requireEpisode(episodeId).filePath;
     },

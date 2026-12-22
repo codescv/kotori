@@ -14,7 +14,6 @@ import type {
   AnimeSeries,
   DownloadRequest,
   DownloadTask,
-  JimakuEntry,
   LanguageTag,
   ParsedSubtitleTrack,
   PlaybackProgress,
@@ -27,12 +26,15 @@ import {
   KotoriError,
   applyDelay,
   compareNatural,
+  createAutoFetchJimakuCoordinator,
   createSubtitleSearchClient,
   detectSubtitleLanguageFromName,
-  isInFlightDownloadStatus,
-  matchJimakuFilesToEpisodes,
+  isSafeExternalSidecarName,
+  isUnclaimedSidecarStem,
   parseEpisodeName,
   parseSubtitle,
+  resolveDefaultSubtitleTrackId,
+  stemMatches,
 } from '../adapters/core';
 import { KeyedDebouncer, stableId, uniqueId, type HostContext } from '../context';
 import type { FsEntry } from '../deps';
@@ -51,14 +53,6 @@ const VIDEO_EXT: Readonly<Record<string, VideoContainer>> = {
 const SUBTITLE_EXT: Readonly<Record<string, SubtitleFormat>> = { srt: 'srt', vtt: 'vtt', ass: 'ass', ssa: 'ass' };
 const CUE_CACHE_SIZE = 32;
 const EXCLUDED_EPISODE_PATHS_KEY = 'excluded_episode_paths';
-
-function stemMatches(subStem: string, videoStem: string): boolean {
-  const s = subStem.toLowerCase();
-  const v = videoStem.toLowerCase();
-  if (!s.startsWith(v)) return false;
-  const next = s.charAt(v.length);
-  return next === '' || /[.\s_\-[(（【]/.test(next);
-}
 
 export interface AddTrackFileOptions {
   readonly path: string;
@@ -107,7 +101,7 @@ export function matchSidecars(videos: readonly FsEntry[], subs: readonly FsEntry
     let best: FsEntry | undefined;
     for (const video of videos) {
       const videoStem = stem(video.name);
-      if (stemMatches(subStem, videoStem) && (best === undefined || videoStem.length > stem(best.name).length)) best = video;
+      if (stemMatches(subStem, videoStem, { caseInsensitive: true }) && (best === undefined || videoStem.length > stem(best.name).length)) best = video;
     }
     if (best === undefined) {
       const n = parseEpisodeName(sub.name).episode;
@@ -119,21 +113,6 @@ export function matchSidecars(videos: readonly FsEntry[], subs: readonly FsEntry
   return out;
 }
 
-const FORMAT_RANK: Readonly<Record<SubtitleFormat, number>> = { vtt: 0, ass: 1, srt: 2 };
-
-function trackRank(t: Pick<StoredTrack, 'language' | 'format'>, preferred: readonly LanguageTag[]): number {
-  const i = t.language ? preferred.indexOf(t.language) : -1;
-  const langRank = (i < 0 ? 100 : i) * 10;
-  const formatRank = FORMAT_RANK[t.format] ?? 9;
-  return langRank + formatRank;
-}
-
-/** Choose a default track: preferred languages in order, preferring `.vtt` over `.ass`/`.srt` within the same language. */
-function pickDefault(tracks: readonly StoredTrack[], preferred: readonly LanguageTag[]): string | undefined {
-  if (tracks.length === 0) return undefined;
-  return [...tracks].sort((a, b) => trackRank(a, preferred) - trackRank(b, preferred))[0]?.id;
-}
-
 function sortEpisodes(a: StoredEpisode, b: StoredEpisode): number {
   const ea = a.parsedName.episode ?? Number.MAX_SAFE_INTEGER;
   const eb = b.parsedName.episode ?? Number.MAX_SAFE_INTEGER;
@@ -143,7 +122,6 @@ function sortEpisodes(a: StoredEpisode, b: StoredEpisode): number {
 export function createAnimeLibrary(ctx: HostContext, hooks: AnimeLibraryHooks): AnimeLibrary {
   const { db, deps, dirs } = ctx;
   const cueCache = new Map<string, { stamp: string; parsed: ParsedSubtitleTrack }>();
-  const autoFetchInFlight = new Map<string, Promise<readonly DownloadTask[]>>();
   const subtitleClient = createSubtitleSearchClient({
     fetch: deps.fetch,
     jimakuApiKey: () => ctx.settings.current().anime.jimakuApiKey,
@@ -360,8 +338,10 @@ export function createAnimeLibrary(ctx: HostContext, hooks: AnimeLibraryHooks): 
         const prevTrack = oldTrackById.get(trackId);
         if (!prevTrack) addedExternalIds.add(trackId);
         const language = detectSubtitleLanguageFromName(sub.name);
-        const rawSuffix = stem(sub.name).startsWith(stem(video.name))
-          ? stem(sub.name).slice(stem(video.name).length).replace(/^[.\s_-]+/, '')
+        const subStem = stem(sub.name);
+        const videoStem = stem(video.name);
+        const rawSuffix = stemMatches(subStem, videoStem, { caseInsensitive: true })
+          ? subStem.slice(videoStem.length).replace(/^[.\s_-]+/, '')
           : '';
         const extUpper = extname(sub.name).toUpperCase();
         const langUpper = language ? language.toUpperCase() : 'External';
@@ -382,30 +362,9 @@ export function createAnimeLibrary(ctx: HostContext, hooks: AnimeLibraryHooks): 
           delayMs: prevTrack?.delayMs ?? 0,
         });
       }
-      const currentDefault = episodeTracks.find((t) => t.isDefault);
-      let nextDefaultId: string | undefined;
-      if (!currentDefault) {
-        nextDefaultId = pickDefault(episodeTracks, preferred);
-      } else if (currentDefault.language === undefined) {
-        const best = [...episodeTracks].sort((a, b) => trackRank(a, preferred) - trackRank(b, preferred))[0];
-        if (best && best.id !== currentDefault.id && trackRank(best, preferred) < trackRank(currentDefault, preferred)) {
-          nextDefaultId = best.id;
-        }
-      } else if (addedExternalIds.size > 0 && currentDefault.origin === 'external' && currentDefault.format === 'srt') {
-        const addedVtt = episodeTracks
-          .filter(
-            (t) =>
-              addedExternalIds.has(t.id) &&
-              t.origin === 'external' &&
-              t.format === 'vtt' &&
-              t.language === currentDefault.language,
-          )
-          .sort((a, b) => trackRank(a, preferred) - trackRank(b, preferred))[0];
-        if (addedVtt && addedVtt.id !== currentDefault.id && trackRank(addedVtt, preferred) < trackRank(currentDefault, preferred)) {
-          nextDefaultId = addedVtt.id;
-        }
-      }
-      if (nextDefaultId !== undefined) {
+      const currentDefaultId = episodeTracks.find((t) => t.isDefault)?.id;
+      const nextDefaultId = resolveDefaultSubtitleTrackId(episodeTracks, preferred, { addedExternalIds });
+      if (nextDefaultId !== undefined && nextDefaultId !== currentDefaultId) {
         for (let i = 0; i < episodeTracks.length; i++) {
           const t = episodeTracks[i];
           if (t) episodeTracks[i] = { ...t, isDefault: t.id === nextDefaultId };
@@ -641,7 +600,6 @@ export function createAnimeLibrary(ctx: HostContext, hooks: AnimeLibraryHooks): 
         const remainingSeriesEpisodes = siblingEpisodes.filter((e) => e.id !== episodeId);
         const videoDir = dirname(episode.filePath);
         const targetStem = stem(episode.fileName);
-        const targetEpNum = parseEpisodeName(episode.fileName).episode;
 
         // Collect all other sibling videos in `videoDir` (both on disk, including excluded files, and in DB)
         // and discover stem-matching sibling sidecar subtitles BEFORE deleting the video file.
@@ -659,41 +617,23 @@ export function createAnimeLibrary(ctx: HostContext, hooks: AnimeLibraryHooks): 
               otherVideoNames.add(sib.fileName);
             }
           }
+          const otherVideoStems = [...otherVideoNames].map(stem);
           for (const entry of dirEntries) {
             if (entry.kind !== 'file' || !isSubtitle(entry.name)) continue;
-            const subStem = stem(entry.name);
-            if (!stemMatches(subStem, targetStem)) continue;
-            const claimedByOther = [...otherVideoNames].some((otherName) => {
-              const otherStem = stem(otherName);
-              return stemMatches(subStem, otherStem) && otherStem.length >= targetStem.length;
-            });
-            if (claimedByOther) continue;
+            if (!isUnclaimedSidecarStem(stem(entry.name), targetStem, otherVideoStems, { caseInsensitive: true })) continue;
             siblingSidecarsToDelete.push(entry.path);
           }
         }
 
-        const isSafeExternalSidecarForEpisode = (subPath: string, fromDbTrack: boolean): boolean => {
-          if (dirname(subPath) !== videoDir) return false;
-          const subName = basename(subPath);
-          const subStem = stem(subName);
-          if (stemMatches(subStem, targetStem)) {
-            const claimedByOther = [...otherVideoNames].some((otherName) => {
-              const otherStem = stem(otherName);
-              return stemMatches(subStem, otherStem) && otherStem.length >= targetStem.length;
-            });
-            return !claimedByOther;
-          }
-          if (fromDbTrack && targetEpNum !== undefined) {
-            const subEpNum = parseEpisodeName(subName).episode;
-            if (subEpNum === targetEpNum) {
-              const claimedByOther = [...otherVideoNames].some(
-                (otherName) => stemMatches(subStem, stem(otherName)) || parseEpisodeName(otherName).episode === subEpNum,
-              );
-              return !claimedByOther;
-            }
-          }
-          return false;
-        };
+        const isSafeExternalSidecarForEpisode = (subPath: string, fromDbTrack: boolean): boolean =>
+          dirname(subPath) === videoDir &&
+          isSafeExternalSidecarName({
+            subFileName: basename(subPath),
+            targetVideoName: episode.fileName,
+            otherVideoNames,
+            fromDbTrack,
+            caseInsensitive: true,
+          });
 
         if (!deleteFiles) {
           await excludeEpisodePath(episode.filePath);
@@ -845,7 +785,7 @@ export function createAnimeLibrary(ctx: HostContext, hooks: AnimeLibraryHooks): 
       if (track.filePath !== undefined && isWithin(track.filePath, dirs.subtitles)) await deps.fs.remove(track.filePath);
       if (track.isDefault) {
         const rest = await db.getAllFromIndex('tracks', 'byEpisode', track.episodeId);
-        const next = pickDefault(rest, ctx.settings.current().anime.preferredSubtitleLanguages);
+        const next = resolveDefaultSubtitleTrackId(rest, ctx.settings.current().anime.preferredSubtitleLanguages);
         const nextTrack = rest.find((t) => t.id === next);
         if (nextTrack) await db.put('tracks', { ...nextTrack, isDefault: true });
       }
@@ -868,83 +808,25 @@ export function createAnimeLibrary(ctx: HostContext, hooks: AnimeLibraryHooks): 
     saveProgress(episodeId, value) {
       return progress.schedule(episodeId, value);
     },
-    async autoFetchJimaku(seriesId, options) {
-      const existing = autoFetchInFlight.get(seriesId);
-      if (existing) return existing;
-      const run = (async (): Promise<readonly DownloadTask[]> => {
-        const series = await requireSeries(seriesId);
-        const anilistId = options?.anilistId ?? series.anilistId;
-        let entry: JimakuEntry | undefined;
-        const entryId = options?.entryId ?? series.jimakuEntryId;
-        if (entryId === undefined) {
-          const queryCandidates = [series.title, ...(options?.aliases ?? [])]
-            .map((s) => s.trim())
-            .filter((s, i, a) => s.length > 0 && a.indexOf(s) === i);
-          const found = await subtitleClient.searchEntries({
-            query: queryCandidates.join('|'),
+    autoFetchJimaku: createAutoFetchJimakuCoordinator({
+      client: subtitleClient,
+      getSeries: requireSeries,
+      listEpisodes: async (seriesId) =>
+        Promise.all((await db.getAllFromIndex('episodes', 'bySeries', seriesId)).map(hydrate)),
+      listDownloads: () => (hooks.listDownloads ? hooks.listDownloads() : []),
+      startDownload: hooks.startDownload,
+      formatTitle: (_series, file) => file.name,
+      persistSeriesMeta: async ({ series, entryId, anilistId }) => {
+        if (series.jimakuEntryId !== entryId || (anilistId !== undefined && series.anilistId !== anilistId)) {
+          await db.put('series', {
+            ...series,
+            jimakuEntryId: entryId,
             ...(anilistId !== undefined ? { anilistId } : {}),
           });
-          entry = found[0];
-        } else {
-          entry = { id: entryId, name: series.title, flags: { anime: true, unverified: false, external: false, movie: false, adult: false } };
         }
-        if (entry === undefined) throw new KotoriError('not-found', `no Jimaku entry for "${series.title}"`);
-        const files = await subtitleClient.listFiles(entry.id);
-        const episodes = await Promise.all((await db.getAllFromIndex('episodes', 'bySeries', seriesId)).map(hydrate));
-        const matches = matchJimakuFilesToEpisodes(files, episodes);
-        const existingTasks = hooks.listDownloads ? await hooks.listDownloads() : [];
-        const activeJimaku = existingTasks.filter((t) => t.source.kind === 'jimaku' && isInFlightDownloadStatus(t.status));
-        const hasActiveForEpisode = (episodeId: string, fileUrl: string): boolean =>
-          activeJimaku.some(
-            (t) => t.source.kind === 'jimaku' && t.source.episodeId === episodeId && t.source.file.url === fileUrl,
-          );
-        const hasActivePack = (fileUrl: string): boolean =>
-          activeJimaku.some(
-            (t) =>
-              t.source.kind === 'jimaku' &&
-              t.source.seriesId === seriesId &&
-              t.source.episodeId === undefined &&
-              t.source.file.url === fileUrl,
-          );
-        const tasks: DownloadTask[] = [];
-        for (const episode of episodes) {
-          const file = matches.get(episode.id);
-          if (!file) continue;
-          if (episode.subtitleTracks.some((t) => t.origin === 'jimaku' && t.label === safeFileName(file.name))) continue;
-          if (hasActiveForEpisode(episode.id, file.url)) continue;
-          tasks.push(
-            await hooks.startDownload({
-              source: { kind: 'jimaku', entry, file, episodeId: episode.id, seriesId },
-              title: file.name,
-              autoImport: true,
-            }),
-          );
-        }
-        const needsSubs = episodes.some((episode) => !episode.subtitleTracks.some((t) => t.origin === 'jimaku'));
-        if (tasks.length === 0 && matches.size === 0 && needsSubs) {
-          const pack = files.find((f) => f.archiveFormat === 'zip');
-          if (pack && !hasActivePack(pack.url)) {
-            tasks.push(
-              await hooks.startDownload({
-                source: { kind: 'jimaku', entry, file: pack, seriesId },
-                title: pack.name,
-                autoImport: true,
-              }),
-            );
-          }
-        }
-        if (series.jimakuEntryId !== entry.id || (anilistId !== undefined && series.anilistId !== anilistId)) {
-          await db.put('series', { ...series, jimakuEntryId: entry.id, ...(anilistId !== undefined ? { anilistId } : {}) });
-        }
-        return tasks;
-      })();
-      autoFetchInFlight.set(seriesId, run);
-      try {
-        return await run;
-      } finally {
-        if (autoFetchInFlight.get(seriesId) === run) autoFetchInFlight.delete(seriesId);
-      }
-    },
+      },
+      persistSeriesMetaTiming: 'after-queue',
+    }),
     addTrackFromFile,
     flush: () => progress.flushAll(),
   };

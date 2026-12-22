@@ -386,4 +386,16 @@ describe('anime library', () => {
     await t.fs.writeFile(ep1.filePath, new Uint8Array(1024));
     expect((await t.host.anime.listEpisodes(series.id)).map((e) => e.parsedName.episode)).toEqual([1, 2]);
   });
+
+  it('extracts sidecar suffix labels consistently for mixed-case matched stems', async () => {
+    const t = await makeHost();
+    const dir = 'file:///storage/emulated/0/Anime/MixedCaseSidecar';
+    await t.fs.writeFile(`${dir}/Sample - 01.mkv`, new Uint8Array(512));
+    await t.fs.writeFile(`${dir}/sample - 01.Signs.ass`, fixtureBytes('subs/sample.ja.ass'));
+
+    const series = await t.host.anime.importSeries({ path: dir });
+    const [ep] = await t.host.anime.listEpisodes(series.id);
+    expect(ep?.subtitleTracks).toHaveLength(1);
+    expect(ep?.subtitleTracks[0]?.label).toBe('Signs · ASS');
+  });
 });

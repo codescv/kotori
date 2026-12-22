@@ -15,6 +15,8 @@
  *   - line-balance.ts   measureSubtitleEm, computeBalancedBreakOffsets, balanceSubtitleLines
  *   - episode-name.ts   parseEpisodeName(fileName) → ParsedEpisodeName
  *   - language.ts       detectSubtitleLanguageFromName(fileName), normalizeLanguageTag(tag) → LanguageTag | undefined
+ *   - sidecar.ts        stemMatches, isUnclaimedSidecarStem, isSafeExternalSidecarName,
+ *                       PLAYBACK_SUBTITLE_FORMAT_RANK, rankPlaybackSubtitleTrack, resolveDefaultSubtitleTrackId
  */
 export * from './detect';
 export { normalizeJapaneseKana, parseSrt, parseSubtitleHtmlWithRuby, stripSubtitleHtml, type ParsedSubtitleHtml } from './srt';
@@ -27,3 +29,4 @@ export * from './cue-utils';
 export * from './line-balance';
 export * from './episode-name';
 export * from './language';
+export * from './sidecar';

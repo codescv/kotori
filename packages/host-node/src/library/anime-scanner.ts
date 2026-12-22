@@ -7,7 +7,9 @@
 import { readdir, stat } from 'node:fs/promises';
 import { basename, dirname, extname, join } from 'node:path';
 import type { LanguageTag, ParsedEpisodeName, SubtitleFormat, VideoContainer } from '@kotori/core';
-import { compareNatural, detectSubtitleLanguageFromName, parseEpisodeName } from '@kotori/core';
+import { compareNatural, detectSubtitleLanguageFromName, parseEpisodeName, stemMatches } from '@kotori/core';
+
+export { stemMatches };
 
 export const VIDEO_EXTENSIONS: Readonly<Record<string, VideoContainer>> = {
   '.mp4': 'mp4',
@@ -81,13 +83,6 @@ async function walk(dir: string, depth: number, out: FileEntry[]): Promise<void>
 
 function stem(name: string): string {
   return name.slice(0, name.length - extname(name).length);
-}
-
-/** `subStem` belongs to `videoStem` when equal or followed by a separator (`.ja`, ` [CC]`, `_en`, `-jp`). */
-export function stemMatches(subStem: string, videoStem: string): boolean {
-  if (!subStem.startsWith(videoStem)) return false;
-  const next = subStem.charAt(videoStem.length);
-  return next === '' || /[.\s_\-[(（【]/.test(next);
 }
 
 /** Label like `日本語 (ass)` / `external.srt`. */
