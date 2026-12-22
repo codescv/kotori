@@ -155,6 +155,65 @@ describe('DictionarySection (Settings → 词典与查词)', () => {
     expect(screen.getByTestId('dict-preset-install-wty-ja-zh').textContent).toBe('重新下载更新');
   });
 
+  it('rapid double click on a preset install button starts exactly one download + import', async () => {
+    const host = await setup({ dictionaries: 'empty', latencyMs: 15 }, true);
+    const btn = screen.getByTestId('dict-preset-install-wty-ja-zh');
+    act(() => {
+      fireEvent.click(btn);
+      fireEvent.click(btn);
+    });
+    expect(host.calls.get('dict.importZip')).toBe(1);
+    await waitFor(() => expect(screen.getByTestId('dict-row-wty-ja-zh')).toBeInTheDocument());
+    expect(host.calls.get('dict.importZip')).toBe(1);
+    expect(rowIds()).toEqual(['dict-row-wty-ja-zh']);
+  });
+
+  it('rapid double click on install-all runs a single batch (one import per missing preset)', async () => {
+    const host = await setup({ dictionaries: 'empty', latencyMs: 5 }, true);
+    const btn = screen.getByTestId('dict-install-all-presets-btn');
+    act(() => {
+      fireEvent.click(btn);
+      fireEvent.click(btn);
+    });
+    expect(btn).toBeDisabled();
+    expect(btn).toHaveAttribute('aria-busy', 'true');
+    await waitFor(() => expect(rowIds()).toHaveLength(RECOMMENDED_DICT_PRESETS.length), { timeout: 5000 });
+    await waitFor(() => expect(useDictStore.getState().installingAllPresets).toBe(false));
+    expect(host.calls.get('dict.importZip')).toBe(RECOMMENDED_DICT_PRESETS.length);
+  });
+
+  it('store dedups concurrent importPreset / importAllPresets calls for the same host', async () => {
+    const host = createMockPlatformHost({ latencyMs: 5, dictionaries: 'empty' });
+    const store = useDictStore.getState();
+    const [a, b] = await Promise.all([store.importPreset(host, 'wty-ja-zh'), store.importPreset(host, 'wty-ja-zh')]);
+    expect(a).toBeDefined();
+    expect(b).toBe(a);
+    expect(host.calls.get('dict.importZip')).toBe(1);
+    const p1 = store.importAllPresets(host);
+    const p2 = store.importAllPresets(host);
+    expect(p2).toBe(p1);
+    expect(useDictStore.getState().installingAllPresets).toBe(true);
+    await p1;
+    expect(host.calls.get('dict.importZip')).toBe(RECOMMENDED_DICT_PRESETS.length);
+  });
+
+  it('a stale install-all batch from a previous host binding never releases a newer batch lock', async () => {
+    const hostA = createMockPlatformHost({ latencyMs: 10, dictionaries: 'empty' });
+    const hostB = createMockPlatformHost({ latencyMs: 0, dictionaries: 'empty' });
+    const store = useDictStore.getState();
+    const p1 = store.importAllPresets(hostA);
+    await store.load(hostB); // rebind A -> B mid-flight
+    await store.load(hostA); // ... and back to A
+    const p2 = store.importAllPresets(hostA);
+    expect(p2).not.toBe(p1);
+    await p1;
+    // p1 settled, but p2 still owns the lock: the flag stays set and a 3rd call joins p2.
+    expect(useDictStore.getState().installingAllPresets).toBe(true);
+    expect(store.importAllPresets(hostA)).toBe(p2);
+    await p2;
+    expect(useDictStore.getState().installingAllPresets).toBe(false);
+  });
+
   it('records downloading / importing progress events from the host (both inline card and dialog)', async () => {
     const host = await setup({}, true);
     act(() => host.emit({ type: 'dict-import-progress', dictId: 'jmdict-en', title: 'JMdict (English)', phase: 'downloading', processedRows: 0 }));

@@ -434,7 +434,30 @@ export function createDictionaryService(ctx: HostContext): AndroidDictionaryServ
     return info;
   };
 
-  const importZip = async (source: DictionaryImportSource): Promise<DictionaryInfo> => {
+  /** In-flight preset / URL imports: duplicate requests join the running download + import. */
+  const inFlightImports = new Map<string, Promise<DictionaryInfo>>();
+  // Keyed by source only (metadata like attribution is ignored): concurrent duplicates are double submits.
+  const importZip = (source: DictionaryImportSource): Promise<DictionaryInfo> => {
+    if (typeof source !== 'object' || source === null) return Promise.reject(new KotoriError('invalid-argument', 'import source is required'));
+    const key =
+      source.bytes !== undefined || source.filePath !== undefined
+        ? undefined
+        : source.url !== undefined
+          ? `url:${source.url}`
+          : source.presetId !== undefined
+            ? `preset:${source.presetId}`
+            : undefined;
+    if (key === undefined) return importZipOnce(source);
+    const pending = inFlightImports.get(key);
+    if (pending) return pending;
+    const p = importZipOnce(source).finally(() => {
+      if (inFlightImports.get(key) === p) inFlightImports.delete(key);
+    });
+    inFlightImports.set(key, p);
+    return p;
+  };
+
+  async function importZipOnce(source: DictionaryImportSource): Promise<DictionaryInfo> {
     let preset: RecommendedDictPreset | undefined;
     if (source.presetId !== undefined) {
       preset = findDictPreset(source.presetId);
@@ -489,7 +512,7 @@ export function createDictionaryService(ctx: HostContext): AndroidDictionaryServ
     } finally {
       await archive?.cleanup?.();
     }
-  };
+  }
 
   return {
     list,

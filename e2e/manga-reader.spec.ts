@@ -1,5 +1,5 @@
-import { expect, test } from '@playwright/test';
-import { assertNoHorizontalOverflow, captureScoutScreenshot, openPresetPage } from './helpers/kotori';
+import { expect, test, type Page } from '@playwright/test';
+import { assertNoHorizontalOverflow, assertWithinViewport, captureScoutScreenshot, openPresetPage } from './helpers/kotori';
 
 test.describe('@manga-reader Manga Reader', () => {
   test('desktop: library -> reader, TOC sheet, outlines toggle, page turn, immersive toggle F', async ({
@@ -382,4 +382,92 @@ test.describe('@manga-reader Manga Reader', () => {
       }
     });
   }
+});
+
+const mockCalls = (page: Page, name: string): Promise<number> =>
+  page.evaluate((n) => (window as unknown as { __kotoriMockCalls?: Map<string, number> }).__kotoriMockCalls?.get(n) ?? 0, name);
+
+test.describe('@manga-reader @anime-player Library import dialogs', () => {
+  test('manga & anime import dialogs lock synchronously on rapid double-click (exactly one import each)', async ({ browser, baseURL }) => {
+    const { context, page, errors } = await openPresetPage(browser, 'desktop', '/?tab=manga&latency=220', baseURL);
+    try {
+      // 1. Manga: double-click 导入 in the same browser turn -> one manga.importVolume, one new card.
+      await expect(page.getByTestId('volume-vol-houkago-1')).toBeVisible();
+      const volumeCards = page.locator('.k-volume-card');
+      const before = await volumeCards.count();
+      await page.getByTestId('manga-import-btn').click();
+      const mangaDialog = page.getByTestId('manga-import-dialog');
+      await expect(mangaDialog).toBeVisible();
+      await mangaDialog.locator('.k-path-browser__bar .k-btn').click();
+      const mangaConfirm = page.getByTestId('manga-import-confirm-btn');
+      await expect(mangaConfirm).toBeEnabled();
+      await mangaConfirm.evaluate((el) => {
+        (el as HTMLButtonElement).click();
+        (el as HTMLButtonElement).click();
+      });
+      await expect(mangaConfirm).toBeDisabled();
+      await expect(mangaConfirm).toHaveAttribute('aria-busy', 'true');
+      await expect(page.getByTestId('manga-import-cancel-btn')).toBeDisabled();
+      await expect(mangaDialog).toHaveCount(0, { timeout: 10_000 });
+      await expect(volumeCards).toHaveCount(before + 1);
+      expect(await mockCalls(page, 'manga.importVolume')).toBe(1);
+
+      // 2. Anime: same race on ImportSeriesDialog -> one anime.importSeries, opens the new series once.
+      await page.locator('nav .k-nav-item').nth(0).click();
+      await expect(page.getByTestId('series-series-kotori')).toBeVisible();
+      const seriesCards = page.locator('.k-series-card');
+      const seriesBefore = await seriesCards.count();
+      await page.getByTestId('anime-import-btn').click();
+      const animeDialog = page.getByTestId('anime-import-dialog');
+      await expect(animeDialog).toBeVisible();
+      await animeDialog.locator('.k-path-browser__bar .k-btn').click();
+      const animeConfirm = page.getByTestId('anime-import-confirm-btn');
+      await expect(animeConfirm).toBeEnabled();
+      await animeConfirm.evaluate((el) => {
+        (el as HTMLButtonElement).click();
+        (el as HTMLButtonElement).click();
+      });
+      await expect(animeConfirm).toBeDisabled();
+      await expect(animeConfirm).toHaveAttribute('aria-busy', 'true');
+      await expect(page.getByTestId('anime-import-cancel-btn')).toBeDisabled();
+      await expect(animeDialog).toHaveCount(0, { timeout: 10_000 });
+      expect(await mockCalls(page, 'anime.importSeries')).toBe(1);
+      await page.getByRole('button', { name: /返回|Back|戻る/ }).first().click();
+      await expect(seriesCards).toHaveCount(seriesBefore + 1);
+
+      for (const scheme of ['dark', 'light'] as const) {
+        await page.emulateMedia({ colorScheme: scheme });
+        await assertNoHorizontalOverflow(page, `library import double-click ${scheme}`);
+      }
+      errors.assertZeroErrors('library import double-click desktop');
+    } finally {
+      await context.close();
+    }
+
+    // Narrow sidecar + mobile: both dialogs fit the viewport in light & dark.
+    for (const preset of ['sidecar', 'mobile'] as const) {
+      const narrow = await openPresetPage(browser, preset, '/?tab=manga&latency=0', baseURL);
+      try {
+        for (const [tab, btn, dialog] of [
+          [1, 'manga-import-btn', 'manga-import-dialog'],
+          [0, 'anime-import-btn', 'anime-import-dialog'],
+        ] as const) {
+          await narrow.page.locator('nav .k-nav-item').nth(tab).click();
+          await narrow.page.getByTestId(btn).click();
+          const d = narrow.page.getByTestId(dialog);
+          await expect(d).toBeVisible();
+          for (const scheme of ['dark', 'light'] as const) {
+            await narrow.page.emulateMedia({ colorScheme: scheme });
+            await assertNoHorizontalOverflow(narrow.page, `${dialog} ${preset} ${scheme}`);
+            await assertWithinViewport(d, narrow.page, `${dialog} ${preset} ${scheme}`);
+          }
+          await narrow.page.keyboard.press('Escape');
+          await expect(d).toHaveCount(0);
+        }
+        narrow.errors.assertZeroErrors(`library import dialogs ${preset}`);
+      } finally {
+        await narrow.context.close();
+      }
+    }
+  });
 });

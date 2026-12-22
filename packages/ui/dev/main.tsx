@@ -21,6 +21,10 @@ const host = createMockPlatformHost({
   ...(theme === 'dark' || theme === 'light' ? { settings: { ui: { theme } } } : {}),
 });
 
+// Dev-harness only: expose mock host call counters so E2E can assert exact host-call counts
+// (e.g. rapid double clicks must trigger exactly one import).
+(window as unknown as { __kotoriMockCalls?: ReadonlyMap<string, number> }).__kotoriMockCalls = host.calls;
+
 const routes = useRouteStore.getState();
 const tab = params.get('tab');
 if (tab) routes.setTab(tab as Tab);

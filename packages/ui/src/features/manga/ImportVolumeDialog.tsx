@@ -3,7 +3,7 @@
  * directory. Uses the shared PathBrowser (server path browser on desktop,
  * native pickers on Android).
  */
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { MangaVolume } from '@kotori/core';
 import { PathBrowser } from '../../components/PathBrowser';
 import { Button } from '../../components/m3/Button';
@@ -25,6 +25,9 @@ export function ImportVolumeDialog({ open, onClose, onImported }: ImportVolumeDi
   const [title, setTitle] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | undefined>();
+  // Synchronous in-flight lock: `busy` only disables the button after a re-render, so
+  // same-frame double clicks would otherwise start two concurrent imports.
+  const busyRef = useRef(false);
   useEffect(() => {
     if (open) {
       setPath('');
@@ -34,7 +37,8 @@ export function ImportVolumeDialog({ open, onClose, onImported }: ImportVolumeDi
   }, [open]);
 
   const submit = async (): Promise<void> => {
-    if (!path) return;
+    if (!path || busyRef.current) return;
+    busyRef.current = true;
     setBusy(true);
     setError(undefined);
     try {
@@ -43,22 +47,28 @@ export function ImportVolumeDialog({ open, onClose, onImported }: ImportVolumeDi
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
+      busyRef.current = false;
       setBusy(false);
     }
+  };
+  const close = (): void => {
+    if (busyRef.current) return;
+    onClose();
   };
 
   return (
     <Dialog
       open={open}
-      onClose={onClose}
+      onClose={close}
       title={t('manga.import.title')}
       wide
+      data-testid="manga-import-dialog"
       actions={
         <>
-          <Button variant="text" onClick={onClose}>
+          <Button variant="text" onClick={close} disabled={busy} data-testid="manga-import-cancel-btn">
             {t('common.cancel')}
           </Button>
-          <Button onClick={() => void submit()} disabled={!path || busy}>
+          <Button onClick={() => void submit()} disabled={!path || busy} aria-busy={busy || undefined} data-testid="manga-import-confirm-btn">
             {busy ? t('common.loading') : t('common.import')}
           </Button>
         </>

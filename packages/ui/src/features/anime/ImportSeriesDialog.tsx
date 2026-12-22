@@ -1,5 +1,5 @@
 /** Import an anime folder (desktop path browser or Android directory picker). */
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useRouteStore } from '../../app/routes';
 import { PathBrowser } from '../../components/PathBrowser';
 import { Button } from '../../components/m3/Button';
@@ -24,6 +24,8 @@ export function ImportSeriesDialog({ open, onClose }: { readonly open: boolean; 
   const [selectedMedia, setSelectedMedia] = useState<AniListMediaInfo | undefined>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | undefined>();
+  // Synchronous in-flight lock (see ImportVolumeDialog): blocks same-frame double submits.
+  const busyRef = useRef(false);
 
   const queryTerm = title.trim() || path.replace(/\\/g, '/').split('/').filter(Boolean).pop() || '';
 
@@ -56,6 +58,8 @@ export function ImportSeriesDialog({ open, onClose }: { readonly open: boolean; 
     selectedMedia && !candidates.some((c) => c.id === selectedMedia.id) ? [selectedMedia, ...candidates] : candidates;
 
   const submit = async (): Promise<void> => {
+    if (!path || busyRef.current) return;
+    busyRef.current = true;
     setBusy(true);
     setError(undefined);
     try {
@@ -79,23 +83,29 @@ export function ImportSeriesDialog({ open, onClose }: { readonly open: boolean; 
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
+      busyRef.current = false;
       setBusy(false);
     }
+  };
+  const close = (): void => {
+    if (busyRef.current) return;
+    onClose();
   };
 
   return (
     <Dialog
       open={open}
-      onClose={onClose}
+      onClose={close}
       title={t('anime.import.title')}
       icon="folder"
       wide
+      data-testid="anime-import-dialog"
       actions={
         <>
-          <Button variant="text" onClick={onClose}>
+          <Button variant="text" onClick={close} disabled={busy} data-testid="anime-import-cancel-btn">
             {t('common.cancel')}
           </Button>
-          <Button disabled={!path || busy} onClick={() => void submit()}>
+          <Button disabled={!path || busy} aria-busy={busy || undefined} data-testid="anime-import-confirm-btn" onClick={() => void submit()}>
             {t('common.import')}
           </Button>
         </>

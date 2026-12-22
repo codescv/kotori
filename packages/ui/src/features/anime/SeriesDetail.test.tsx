@@ -101,6 +101,28 @@ describe('SeriesDetail & EditSeriesDialog', () => {
     });
   });
 
+  it('ImportSeriesDialog locks synchronously so a same-frame double click imports exactly once', async () => {
+    const host = createMockPlatformHost({ latencyMs: 20 });
+    const onClose = vi.fn();
+    render(
+      <HostProvider host={host}>
+        <ImportSeriesDialog open onClose={onClose} />
+      </HostProvider>,
+    );
+    fireEvent.click(await screen.findByRole('button', { name: '选择此文件夹' }));
+    const confirm = screen.getByTestId('anime-import-confirm-btn');
+    expect(confirm).toBeEnabled();
+    act(() => {
+      fireEvent.click(confirm);
+      fireEvent.click(confirm);
+    });
+    expect(confirm).toBeDisabled();
+    expect(confirm).toHaveAttribute('aria-busy', 'true');
+    expect(screen.getByTestId('anime-import-cancel-btn')).toBeDisabled();
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+    expect(host.calls.get('anime.importSeries')).toBe(1);
+  });
+
   it('removes an open series cleanly without triggering "Series ... not found" on invalidate or leaving stale back history', async () => {
     const host = createMockPlatformHost({ latencyMs: 5 });
     const initial = await host.anime.listSeries();

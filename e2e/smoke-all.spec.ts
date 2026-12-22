@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { assertNoHorizontalOverflow, captureScoutScreenshot, openPresetPage, type ViewportPreset } from './helpers/kotori';
 
 test.describe('@batch-ai-cache Batch AI Cache', () => {
@@ -506,6 +506,76 @@ test.describe('@navigation-and-settings Navigation & Settings', () => {
       } finally {
         await context.close();
       }
+    }
+  });
+});
+
+test.describe('@navigation-and-settings Dictionary manager double-click locks', () => {
+  const dictImports = (page: Page): Promise<number> =>
+    page.evaluate(() => (window as unknown as { __kotoriMockCalls?: Map<string, number> }).__kotoriMockCalls?.get('dict.importZip') ?? 0);
+
+  test('rapid double-click on a preset install and on install-all starts each download/import only once', async ({ browser, baseURL }) => {
+    const { context, page, errors } = await openPresetPage(browser, 'desktop', '/?tab=settings&latency=120', baseURL);
+    try {
+      await page.getByTestId('dict-manage-btn').click();
+      const dialog = page.getByTestId('dict-manage-dialog');
+      await expect(dialog).toBeVisible();
+
+      // 1. Single preset (seeded mock has 3 installed; jmdict-en is missing).
+      const presetBtn = page.getByTestId('dict-preset-install-jmdict-en');
+      await expect(presetBtn).toBeEnabled();
+      await presetBtn.evaluate((el) => {
+        (el as HTMLButtonElement).click();
+        (el as HTMLButtonElement).click();
+      });
+      await expect(presetBtn).toBeDisabled();
+      await expect(presetBtn).toHaveAttribute('aria-busy', 'true');
+      await expect(page.getByTestId('dict-row-jmdict-en')).toBeVisible({ timeout: 10_000 });
+      await expect(presetBtn).toBeEnabled({ timeout: 10_000 });
+      expect(await dictImports(page)).toBe(1);
+
+      // 2. Install-all: only jitendex is still missing -> exactly one more import, not two batches.
+      const allBtn = page.getByTestId('dict-install-all-presets-btn');
+      await expect(allBtn).toBeEnabled();
+      await allBtn.evaluate((el) => {
+        (el as HTMLButtonElement).click();
+        (el as HTMLButtonElement).click();
+      });
+      await expect(allBtn).toBeDisabled();
+      await expect(allBtn).toHaveAttribute('aria-busy', 'true');
+      await expect(page.getByTestId('dict-row-jitendex')).toBeVisible({ timeout: 10_000 });
+      await expect(allBtn).not.toHaveAttribute('aria-busy', 'true', { timeout: 10_000 });
+      expect(await dictImports(page)).toBe(2);
+      await expect(page.locator('[data-testid="dict-installed-list"] > li')).toHaveCount(5);
+
+      for (const scheme of ['dark', 'light'] as const) {
+        await page.emulateMedia({ colorScheme: scheme });
+        await assertNoHorizontalOverflow(page, `dict manager double-click ${scheme}`);
+      }
+      errors.assertZeroErrors('dict manager double-click desktop');
+    } finally {
+      await context.close();
+    }
+
+    // Narrow sidecar: install-all double-click from empty-ish state stays locked and the modal fits in light & dark.
+    const narrow = await openPresetPage(browser, 'sidecar', '/?tab=settings&latency=60', baseURL);
+    try {
+      await narrow.page.getByTestId('dict-manage-btn').click();
+      const allBtn = narrow.page.getByTestId('dict-install-all-presets-btn');
+      await allBtn.evaluate((el) => {
+        (el as HTMLButtonElement).click();
+        (el as HTMLButtonElement).click();
+      });
+      await expect(allBtn).toBeDisabled();
+      for (const scheme of ['dark', 'light'] as const) {
+        await narrow.page.emulateMedia({ colorScheme: scheme });
+        await assertNoHorizontalOverflow(narrow.page, `dict manager sidecar ${scheme}`);
+      }
+      await expect(allBtn).not.toHaveAttribute('aria-busy', 'true', { timeout: 10_000 });
+      expect(await dictImports(narrow.page)).toBe(2);
+      narrow.errors.assertZeroErrors('dict manager double-click sidecar');
+    } finally {
+      await narrow.context.close();
     }
   });
 });

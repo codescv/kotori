@@ -94,58 +94,84 @@ export function createDictService(deps: DictServiceDeps): DictionaryHost {
     return repo.importZipStream(createReadStream(path, { highWaterMark: 1 << 20 }), { ...options, readAll: async () => new Uint8Array(await readFile(path)) }, progress);
   }
 
+  /**
+   * In-flight preset / URL imports keyed by source: a duplicate request (double click,
+   * retried RPC) while the same archive is still downloading/importing joins the
+   * existing task instead of starting a second full download + import. Keyed by
+   * source only (attribution / indexUrl / fileName are ignored by design).
+   */
+  const inFlight = new Map<string, Promise<DictionaryInfo>>();
+  const dedupKeyOf = (source: DictionaryImportSource): string | undefined => {
+    if (source.bytes !== undefined || source.filePath !== undefined) return undefined;
+    if (source.url !== undefined) return `url:${source.url}`;
+    if (source.presetId !== undefined) return `preset:${source.presetId}`;
+    return undefined;
+  };
+
+  async function importZipOnce(source: DictionaryImportSource): Promise<DictionaryInfo> {
+    const dictId = newImportId(now());
+    const preset = source.presetId !== undefined ? findDictPreset(source.presetId) : undefined;
+    if (source.presetId !== undefined && !preset) throw new KotoriError('invalid-argument', `Unknown dictionary preset: ${source.presetId}`, { details: { field: 'presetId' } });
+
+    const attribution = source.attribution ?? preset?.attribution;
+    const indexUrl = source.indexUrl ?? preset?.indexUrl;
+    const base: DictImportOptions = {
+      dictId,
+      ...(attribution !== undefined ? { attribution } : {}),
+      ...(indexUrl !== undefined ? { indexUrl } : {}),
+    };
+
+    if (source.bytes !== undefined) {
+      if (!(source.bytes instanceof Uint8Array) || source.bytes.length === 0) throw new KotoriError('invalid-argument', 'bytes must be a non-empty Uint8Array', { details: { field: 'bytes' } });
+      const fallbackTitle = titleFromFileName(source.fileName) ?? preset?.title;
+      return repo.importZipStream(source.bytes, { ...base, ...(fallbackTitle ? { fallbackTitle } : {}), now: now() }, progress);
+    }
+
+    if (source.filePath !== undefined) {
+      if (!isAbsolute(source.filePath)) throw new KotoriError('invalid-argument', 'filePath must be absolute', { details: { field: 'filePath' } });
+      const fallbackTitle = titleFromFileName(source.fileName ?? source.filePath) ?? preset?.title;
+      return importFile(source.filePath, { ...base, ...(fallbackTitle ? { fallbackTitle } : {}), now: now() });
+    }
+
+    const url = source.url ?? preset?.downloadUrl;
+    if (url === undefined) throw new KotoriError('invalid-argument', 'One of presetId, url, filePath or bytes is required');
+    let parsed: URL;
+    try {
+      parsed = new URL(url);
+    } catch {
+      throw new KotoriError('invalid-argument', `Invalid dictionary URL: ${url}`, { details: { field: 'url' } });
+    }
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') throw new KotoriError('invalid-argument', 'Dictionary URL must be http(s)', { details: { field: 'url' } });
+    const title = preset?.title ?? titleFromFileName(source.fileName) ?? titleFromUrl(url) ?? 'Dictionary';
+    const tmp = join(cacheDir, `${dictId}.zip`);
+    let downloaded = false;
+    try {
+      await download(url, tmp, dictId, title);
+      downloaded = true;
+      return await importFile(tmp, { ...base, fallbackTitle: title, sourceUrl: url, now: now() });
+    } catch (error) {
+      // Download failures never reached the repository (which reports its own failures).
+      if (!downloaded) deps.emit({ type: 'dict-import-progress', dictId, title, phase: 'failed', processedRows: 0, error: error instanceof Error ? error.message : String(error) });
+      throw error;
+    } finally {
+      await rm(tmp, { force: true }).catch(() => undefined);
+    }
+  }
+
   return {
     list: async () => repo.list(),
 
-    async importZip(source: DictionaryImportSource): Promise<DictionaryInfo> {
-      if (typeof source !== 'object' || source === null) throw new KotoriError('invalid-argument', 'import source is required');
-      const dictId = newImportId(now());
-      const preset = source.presetId !== undefined ? findDictPreset(source.presetId) : undefined;
-      if (source.presetId !== undefined && !preset) throw new KotoriError('invalid-argument', `Unknown dictionary preset: ${source.presetId}`, { details: { field: 'presetId' } });
-
-      const attribution = source.attribution ?? preset?.attribution;
-      const indexUrl = source.indexUrl ?? preset?.indexUrl;
-      const base: DictImportOptions = {
-        dictId,
-        ...(attribution !== undefined ? { attribution } : {}),
-        ...(indexUrl !== undefined ? { indexUrl } : {}),
-      };
-
-      if (source.bytes !== undefined) {
-        if (!(source.bytes instanceof Uint8Array) || source.bytes.length === 0) throw new KotoriError('invalid-argument', 'bytes must be a non-empty Uint8Array', { details: { field: 'bytes' } });
-        const fallbackTitle = titleFromFileName(source.fileName) ?? preset?.title;
-        return repo.importZipStream(source.bytes, { ...base, ...(fallbackTitle ? { fallbackTitle } : {}), now: now() }, progress);
-      }
-
-      if (source.filePath !== undefined) {
-        if (!isAbsolute(source.filePath)) throw new KotoriError('invalid-argument', 'filePath must be absolute', { details: { field: 'filePath' } });
-        const fallbackTitle = titleFromFileName(source.fileName ?? source.filePath) ?? preset?.title;
-        return importFile(source.filePath, { ...base, ...(fallbackTitle ? { fallbackTitle } : {}), now: now() });
-      }
-
-      const url = source.url ?? preset?.downloadUrl;
-      if (url === undefined) throw new KotoriError('invalid-argument', 'One of presetId, url, filePath or bytes is required');
-      let parsed: URL;
-      try {
-        parsed = new URL(url);
-      } catch {
-        throw new KotoriError('invalid-argument', `Invalid dictionary URL: ${url}`, { details: { field: 'url' } });
-      }
-      if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') throw new KotoriError('invalid-argument', 'Dictionary URL must be http(s)', { details: { field: 'url' } });
-      const title = preset?.title ?? titleFromFileName(source.fileName) ?? titleFromUrl(url) ?? 'Dictionary';
-      const tmp = join(cacheDir, `${dictId}.zip`);
-      let downloaded = false;
-      try {
-        await download(url, tmp, dictId, title);
-        downloaded = true;
-        return await importFile(tmp, { ...base, fallbackTitle: title, sourceUrl: url, now: now() });
-      } catch (error) {
-        // Download failures never reached the repository (which reports its own failures).
-        if (!downloaded) deps.emit({ type: 'dict-import-progress', dictId, title, phase: 'failed', processedRows: 0, error: error instanceof Error ? error.message : String(error) });
-        throw error;
-      } finally {
-        await rm(tmp, { force: true }).catch(() => undefined);
-      }
+    importZip(source: DictionaryImportSource): Promise<DictionaryInfo> {
+      if (typeof source !== 'object' || source === null) return Promise.reject(new KotoriError('invalid-argument', 'import source is required'));
+      const key = dedupKeyOf(source);
+      if (key === undefined) return importZipOnce(source);
+      const pending = inFlight.get(key);
+      if (pending) return pending;
+      const p = importZipOnce(source).finally(() => {
+        if (inFlight.get(key) === p) inFlight.delete(key);
+      });
+      inFlight.set(key, p);
+      return p;
     },
 
     update: async (id, patch) => repo.update(id, patch ?? {}),

@@ -81,7 +81,7 @@ export function MangaLibrary({ onOpen }: MangaLibraryProps) {
         <CompactBrandButton />
         <h1 className="k-headline-small">{t('manga.library.title')}</h1>
         <span className="k-spacer" />
-        <Button icon="add" onClick={() => setImportOpen(true)}>
+        <Button icon="add" data-testid="manga-import-btn" onClick={() => setImportOpen(true)}>
           {t('manga.library.import')}
         </Button>
       </header>

@@ -55,6 +55,10 @@ const cache = new LruCache<VocabEnrichment>(ENRICH_CACHE_MAX);
 /** The host the cache / list belong to (a new host ⇒ fresh state). */
 let boundHost: PlatformHost | undefined;
 let loading: Promise<void> | undefined;
+/** In-flight preset imports keyed by preset id: concurrent callers share one download/import. */
+const presetImports = new Map<string, Promise<DictionaryInfo | undefined>>();
+/** In-flight `importAllPresets` batch (set synchronously so same-frame double clicks join it). */
+let installAllInFlight: Promise<readonly DictionaryInfo[]> | undefined;
 
 export function enrichmentCacheKey(revision: number, v: Pick<VocabEntry, 'lemma' | 'lemmaReading' | 'partOfSpeech' | 'meaning'>): string {
   return `${revision}:${v.lemma}:${v.lemmaReading}:${v.partOfSpeech}:${v.meaning}`;
@@ -114,6 +118,8 @@ export const useDictStore = create<DictState>()((set, get) => {
     if (boundHost === host) return;
     boundHost = host;
     loading = undefined;
+    presetImports.clear();
+    installAllInFlight = undefined;
     cache.clear();
     set({ dictionaries: [], loaded: false, importProgress: {}, installingAllPresets: false, cacheSize: 0, dictSetRevision: get().dictSetRevision + 1 });
   };
@@ -125,6 +131,8 @@ export const useDictStore = create<DictState>()((set, get) => {
     setProgress(key, { title, phase: 'importing', processedRows: 0 });
     try {
       const info = await start();
+      // A stale completion for a previous host must never touch state or rebind the store.
+      if (boundHost !== host) return info;
       set((s) => {
         const { [key]: _drop, ...rest } = s.importProgress;
         return { importProgress: { ...rest, [info.id]: { title: info.title, phase: 'ready', processedRows: info.termCount + info.metaCount } } };
@@ -132,6 +140,7 @@ export const useDictStore = create<DictState>()((set, get) => {
       await get().load(host);
       return info;
     } catch (e) {
+      if (boundHost !== host) return undefined;
       setProgress(key, { title, phase: 'failed', processedRows: get().importProgress[key]?.processedRows ?? 0, error: errorMessage(e) });
       return undefined;
     }
@@ -170,34 +179,53 @@ export const useDictStore = create<DictState>()((set, get) => {
 
     importPreset(host, presetId) {
       if (!host.dict) return Promise.resolve(undefined);
+      bind(host);
+      const pending = presetImports.get(presetId);
+      if (pending) return pending;
       const dict = host.dict;
       const preset = RECOMMENDED_DICT_PRESETS.find((p) => p.id === presetId);
-      return runImport(host, presetId, preset?.title ?? presetId, () => dict.importZip({ presetId }));
+      const p = runImport(host, presetId, preset?.title ?? presetId, () => dict.importZip({ presetId })).finally(() => {
+        if (presetImports.get(presetId) === p) presetImports.delete(presetId);
+      });
+      presetImports.set(presetId, p);
+      return p;
     },
 
-    async importAllPresets(host) {
-      if (!host.dict || get().installingAllPresets) return [];
+    importAllPresets(host) {
+      if (!host.dict) return Promise.resolve([]);
       bind(host);
-      await get().ensureLoaded(host);
-      const readyIds = new Set(
-        get()
-          .dictionaries.filter((d) => d.status === 'ready')
-          .map((d) => d.id),
-      );
-      const missing = RECOMMENDED_DICT_PRESETS.filter((p) => !readyIds.has(p.id));
-      const targets = missing.length > 0 ? missing : RECOMMENDED_DICT_PRESETS;
+      if (installAllInFlight) return installAllInFlight;
+      // Flag + lock are set synchronously, before any await, so a second click in the same frame joins this batch.
       set({ installingAllPresets: true });
-      const imported: DictionaryInfo[] = [];
-      try {
-        for (const preset of targets) {
-          if (boundHost !== host) break;
-          const info = await get().importPreset(host, preset.id);
-          if (info) imported.push(info);
+      let batch: Promise<readonly DictionaryInfo[]> | undefined;
+      const run = async (): Promise<readonly DictionaryInfo[]> => {
+        const imported: DictionaryInfo[] = [];
+        try {
+          await get().ensureLoaded(host);
+          const readyIds = new Set(
+            get()
+              .dictionaries.filter((d) => d.status === 'ready')
+              .map((d) => d.id),
+          );
+          const missing = RECOMMENDED_DICT_PRESETS.filter((p) => !readyIds.has(p.id));
+          const targets = missing.length > 0 ? missing : RECOMMENDED_DICT_PRESETS;
+          for (const preset of targets) {
+            if (boundHost !== host || installAllInFlight !== batch) break;
+            const info = await get().importPreset(host, preset.id);
+            if (info) imported.push(info);
+          }
+          return imported;
+        } finally {
+          // Only the batch that still owns the lock may release it (a newer batch may be running).
+          if (installAllInFlight === batch) {
+            installAllInFlight = undefined;
+            set({ installingAllPresets: false });
+          }
         }
-        return imported;
-      } finally {
-        if (boundHost === host) set({ installingAllPresets: false });
-      }
+      };
+      batch = run();
+      installAllInFlight = batch;
+      return batch;
     },
 
     importZipBytes(host, fileName, bytes) {
@@ -331,6 +359,8 @@ export const useDictStore = create<DictState>()((set, get) => {
     reset() {
       boundHost = undefined;
       loading = undefined;
+      presetImports.clear();
+      installAllInFlight = undefined;
       cache.clear();
       set({ ...initial });
     },

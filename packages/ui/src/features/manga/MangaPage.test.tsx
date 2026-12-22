@@ -1,10 +1,11 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useRouteStore } from '../../app/routes';
 import { HostProvider } from '../../host/HostContext';
 import { createMockPlatformHost } from '../../host/mock-host';
 import { useBreakdownStore } from '../../stores/breakdown';
 import { useSettingsStore } from '../../stores/settings';
+import { ImportVolumeDialog } from './ImportVolumeDialog';
 import { MangaPage } from './MangaPage';
 
 // jsdom never loads images: fire `load` asynchronously so crop/downscale proceed.
@@ -70,5 +71,28 @@ describe('MangaPage', () => {
     const s = useBreakdownStore.getState();
     expect(s.request?.source).toMatchObject({ kind: 'manga', pageIndex: 1, blockIndex: 0 });
     expect(s.request?.sentence).toBe('おはよう、ことり。');
+  });
+});
+
+describe('ImportVolumeDialog', () => {
+  it('locks synchronously so a same-frame double click imports the volume exactly once', async () => {
+    const host = createMockPlatformHost({ latencyMs: 20 });
+    const onImported = vi.fn();
+    render(
+      <HostProvider host={host}>
+        <ImportVolumeDialog open onClose={() => {}} onImported={onImported} />
+      </HostProvider>,
+    );
+    fireEvent.click(await screen.findByRole('button', { name: '选择此文件夹' }));
+    const confirm = screen.getByTestId('manga-import-confirm-btn');
+    expect(confirm).toBeEnabled();
+    fireEvent.click(confirm);
+    fireEvent.click(confirm);
+    expect(confirm).toBeDisabled();
+    expect(confirm).toHaveAttribute('aria-busy', 'true');
+    expect(screen.getByTestId('manga-import-cancel-btn')).toBeDisabled();
+    await waitFor(() => expect(onImported).toHaveBeenCalledTimes(1));
+    expect(host.calls.get('manga.importVolume')).toBe(1);
+    await waitFor(() => expect(confirm).toBeEnabled());
   });
 });

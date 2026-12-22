@@ -7,6 +7,7 @@ watches:
   - packages/ui/src/components/AssistantAvatar.tsx
   - packages/ui/src/components/PathBrowser.tsx
   - packages/ui/src/stores/snackbar.ts
+  - packages/ui/src/stores/dict.ts
   - e2e/smoke-all.spec.ts
 ---
 
@@ -21,7 +22,7 @@ watches:
 ## Selectors (`data-testid`)
 - Shell & Persona: `data-testid="brand-persona-trigger"`, `data-testid="assistant-avatar"`, `data-testid="persona-avatar-presets"`, `data-testid="persona-avatar-file"`, `data-testid="persona-preset-<id>"`.
 - Settings sections: `data-testid="settings-ai"`, `data-testid="settings-dictionary"`, `data-testid="settings-learning"`, `data-testid="settings-appearance"`, `data-testid="settings-media"`, `data-testid="settings-about"`, `data-testid="settings-about-platform"`.
-- Forms & dialogs: `data-testid="gemini-fields"`, `data-testid="vertex-fields"`, `data-testid="ai-test-result"`, `data-testid="ai-clear-cache-btn"`, `data-testid="settings-furigana-mode"`, `data-testid="settings-app-icon"`, `data-testid="dict-manage-btn"`, `data-testid="dict-manage-dialog"`, `data-testid="dict-manage-close-btn"`, `data-testid="open-agent-feedback-btn"`, `data-testid="agent-feedback-dialog"`, `data-testid="agent-feedback-include-logs"`.
+- Forms & dialogs: `data-testid="gemini-fields"`, `data-testid="vertex-fields"`, `data-testid="ai-test-result"`, `data-testid="ai-clear-cache-btn"`, `data-testid="settings-furigana-mode"`, `data-testid="settings-app-icon"`, `data-testid="dict-manage-btn"`, `data-testid="dict-manage-dialog"`, `data-testid="dict-manage-close-btn"`, `data-testid="dict-install-all-presets-btn"`, `data-testid="dict-preset-install-<id>"`, `data-testid="dict-row-<id>"`, `data-testid="open-agent-feedback-btn"`, `data-testid="agent-feedback-dialog"`, `data-testid="agent-feedback-include-logs"`.
 - Updater: `data-testid="update-banner"`, `data-testid="settings-update-section"`, `data-testid="check-update-btn"`.
 
 ## Shortcuts & Gestures
@@ -35,6 +36,7 @@ watches:
 - `window.__kotoriHandleBack()` (or browser Back) returns from `settings` → previous tab cleanly without exiting or throwing.
 - `Dialog`, `BottomSheet`, `Menu`, `Tooltip`, `EditSeriesDialog`, and `CommitTextField` / `NumberField` ignore `Escape` / `Enter` during active IME composition so canceling/committing candidates never dismisses dialogs or triggers premature search/commit.
 - Editing any AI service field, switching providers/auth modes, reverting the form, or unmounting invalidates in-flight `settings.testAi` requests via a monotonic sequence guard so stale responses or errors never overwrite the current form state (`ai-test-result` stays empty and the test button re-enables immediately).
+- Dictionary manager installs are single-flight at three layers: `DictionarySection` click refs (per-preset + install-all) reject same-frame repeats, `useDictStore.importPreset` / `importAllPresets` share in-flight promises (`installingAllPresets` set synchronously), and host `dict.importZip` (`host-node` + `host-android`) dedups concurrent preset/URL sources. Rapid double clicks on `dict-preset-install-<id>` or `dict-install-all-presets-btn` therefore issue exactly one `dict.importZip` per preset (buttons show `disabled` + `aria-busy="true"` while in flight).
 - Layout adapts cleanly across `desktop` (`1280×800`: `.k-shell--expanded`, `.k-nav-rail`), `mobile` (`390×844`: `.k-shell--compact`, `.k-nav-bar`), and `sidecar` (`480×800`: `.k-shell--compact`, `.k-nav-bar`) with zero horizontal overflow.
 
 ## Gotchas
@@ -49,6 +51,8 @@ watches:
 - `packages/ui/src/features/settings/SettingsPage.tsx`
 - `packages/ui/src/features/settings/AiProviderForm.tsx`
 - `packages/ui/src/features/settings/sections/DictionarySection.tsx`
+- `packages/ui/src/stores/dict.ts`
+- `packages/host-node/src/server/services/dict.ts`
 - `packages/ui/src/features/settings/AgentFeedbackSection.tsx`
 - `packages/ui/src/features/settings/webDiagLog.ts`
 - `packages/ui/src/features/updater/UpdateBanner.tsx`

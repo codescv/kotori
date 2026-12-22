@@ -2,6 +2,7 @@
 feature: manga-reader
 watches:
   - packages/ui/src/features/manga/**
+  - packages/ui/dev/main.tsx
   - packages/ui/src/lib/manga.ts
   - e2e/manga-reader.spec.ts
 ---
@@ -14,7 +15,7 @@ watches:
 - `.mokuro` pages render clickable vertical speech bubbles (`BlockOverlay`); raw pages highlight the crop-to-explain `BubbleSelectTool`; Page Guide (`sparkle` icon) opens `PageGuideSheet`.
 
 ## Selectors (`data-testid`)
-- Library: `data-testid="volume-<id>"`, `data-testid="manga-series-chips"`, `data-testid="volume-cache-explain-<id>"`.
+- Library: `data-testid="volume-<id>"`, `data-testid="manga-import-btn"`, `data-testid="manga-import-dialog"`, `data-testid="manga-import-confirm-btn"`, `data-testid="manga-import-cancel-btn"`, `data-testid="manga-series-chips"`, `data-testid="volume-cache-explain-<id>"`.
 - Reader chrome: `data-testid="manga-reader"`, `data-testid="toc-toggle"`, `data-testid="page-indicator"`, `data-testid="outlines-toggle"`, `data-testid="select-toggle"`, `data-testid="guide-toggle"`, `data-testid="reader-bottom-dock"`, `data-testid="immersive-page-hud"`.
 - Stage & navigation: `data-testid="zoompan"`, `data-testid="spread"`, `data-testid="webtoon"`, `data-testid="scrubber-preview"`, `data-testid="jump-return-btn"`, `data-testid="next-volume-banner"`, `data-testid="zoom-reset-pill"`.
 - Overlays & sheets: `data-testid="block-overlay-<index>"`, `data-testid="select-tool-<index>"`, `data-testid="select-tool-save-btn"`, `data-testid="manga-toc-sheet"`, `data-testid="cover-toggle"`, `data-testid="toc-page-<index>"`, `data-testid="page-guide"`, `data-testid="bottom-sheet-handle"`.
@@ -35,6 +36,7 @@ watches:
 - Page scrubbers (`.k-reader__scrubber-row` in mobile dock, desktop reader, and TOC sheet) display start/end page bounds ordered by reading direction (`total`…`1` for RTL, `1`…`total` for LTR) and paint a `primary` `--k-scrub-pct` track fill from the reading-start edge (`to left` when `.is-rtl`, `to right` otherwise).
 - TOC dialogue count badges, jump-return pill, series filter chips, Page Guide notes, and no-cover placeholders render monochrome flat SVG icons (`<Icon />`) with zero color emojis.
 - Raw-manga `BubbleSelectTool` resets its selection rectangle, result popover, and aborts any in-flight `ocrBubble` request immediately on page turn (zero cross-page leak or mis-saved blocks).
+- `ImportVolumeDialog` (`manga-import-dialog`) locks `manga-import-confirm-btn` synchronously via a `busyRef` (`disabled` + `aria-busy="true"`, cancel/Escape disabled while in flight) so same-frame double clicks call `manga.importVolume` exactly once; errors unlock for retry. E2E reads the dev-harness-only `window.__kotoriMockCalls` counter to assert exact host-call counts.
 - `select-tool-save-btn` locks synchronously on first click (`disabled` + `aria-busy="true"` while `manga.addBlocks` is in flight) so rapid double-clicks write exactly one VLM block and errors unlock for retry.
 
 ## Gotchas
@@ -43,6 +45,7 @@ watches:
 
 ## Source Anchors
 - `packages/ui/src/features/manga/MangaLibrary.tsx`
+- `packages/ui/src/features/manga/ImportVolumeDialog.tsx`
 - `packages/ui/src/features/manga/reader/Reader.tsx`
 - `packages/ui/src/features/manga/reader/BlockOverlay.tsx`
 - `packages/ui/src/features/manga/reader/BubbleSelectTool.tsx`

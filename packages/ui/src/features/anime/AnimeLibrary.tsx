@@ -112,7 +112,7 @@ export function AnimeLibrary() {
         <CompactBrandButton />
         <h1 className="k-headline-small">{t('anime.library.title')}</h1>
         <span className="k-spacer" />
-        <Button icon="add" onClick={() => setImportOpen(true)}>
+        <Button icon="add" data-testid="anime-import-btn" onClick={() => setImportOpen(true)}>
           {t('anime.library.import')}
         </Button>
       </header>

@@ -173,7 +173,14 @@ function PresetRow({
             {t('settings.dict.externalGuide')}
           </Button>
         )}
-        <Button variant={installed ? 'text' : 'tonal'} icon="download" disabled={busy} data-testid={`dict-preset-install-${preset.id}`} onClick={onInstall}>
+        <Button
+          variant={installed ? 'text' : 'tonal'}
+          icon="download"
+          disabled={busy}
+          aria-busy={busy || undefined}
+          data-testid={`dict-preset-install-${preset.id}`}
+          onClick={onInstall}
+        >
           {installed ? t('settings.dict.reinstall') : preset.externalOnly ? t('settings.dict.externalImport') : t('settings.dict.install')}
         </Button>
       </div>
@@ -189,6 +196,10 @@ export function DictionarySection() {
   const installingAll = useDictStore((s) => s.installingAllPresets);
   const [manageOpen, setManageOpen] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
+  // Synchronous click locks: progress/`installingAll` only disable buttons after a re-render,
+  // so same-frame double clicks must be rejected here (the store also dedups in-flight imports).
+  const presetClickLocks = useRef(new Set<string>());
+  const installAllLockRef = useRef(false);
 
   useBackInterceptor(
     () => {
@@ -252,15 +263,28 @@ export function DictionarySection() {
     report(await store.importFilePath(host, path), `file:${name}`);
   };
   const installPreset = async (preset: RecommendedDictPreset): Promise<void> => {
-    report(await store.importPreset(host, preset.id), preset.id);
+    const locks = presetClickLocks.current;
+    if (locks.has(preset.id) || installAllLockRef.current || useDictStore.getState().installingAllPresets) return;
+    locks.add(preset.id);
+    try {
+      report(await store.importPreset(host, preset.id), preset.id);
+    } finally {
+      locks.delete(preset.id);
+    }
   };
   const installAllPresets = async (): Promise<void> => {
-    const imported = await store.importAllPresets(host);
-    if (imported.length > 0) {
-      showSnackbar(t('settings.dict.installedAll', { count: imported.length }));
-    } else {
-      const failed = Object.values(useDictStore.getState().importProgress).find((p) => p.phase === 'failed');
-      if (failed) showSnackbar(t('settings.dict.importFailed', { message: failed.error ?? '' }), { tone: 'error' });
+    if (installAllLockRef.current || presetClickLocks.current.size > 0) return;
+    installAllLockRef.current = true;
+    try {
+      const imported = await store.importAllPresets(host);
+      if (imported.length > 0) {
+        showSnackbar(t('settings.dict.installedAll', { count: imported.length }));
+      } else {
+        const failed = Object.values(useDictStore.getState().importProgress).find((p) => p.phase === 'failed');
+        if (failed) showSnackbar(t('settings.dict.importFailed', { message: failed.error ?? '' }), { tone: 'error' });
+      }
+    } finally {
+      installAllLockRef.current = false;
     }
   };
   const openGuide = (preset: RecommendedDictPreset): void => {
@@ -338,6 +362,7 @@ export function DictionarySection() {
                 variant="filled"
                 icon="download"
                 disabled={installingAll || busyIds.size > 0}
+                aria-busy={installingAll || undefined}
                 data-testid="dict-install-all-presets-btn"
                 onClick={() => void installAllPresets()}
               >

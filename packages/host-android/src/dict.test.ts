@@ -322,6 +322,22 @@ describe('dict.importZip', () => {
     expect((await t.dict.list()).map((d) => d.id)).toEqual([info.id]);
   });
 
+  it('concurrent preset imports (double click) share one download + import', async () => {
+    const zip = jmZip();
+    let downloads = 0;
+    const t = await makeHost({
+      downloadToFile: async (_url, path) => {
+        downloads += 1;
+        await new Promise((r) => setTimeout(r, 10));
+        await t.fs.writeFile(path, zip);
+      },
+    });
+    const [a, b] = await Promise.all([t.dict.importZip({ presetId: 'jmdict-en' }), t.dict.importZip({ presetId: 'jmdict-en' })]);
+    expect(b).toBe(a);
+    expect(downloads).toBe(1);
+    expect((await t.dict.list()).map((d) => d.id)).toEqual([a.id]);
+  });
+
   it.each([
     ['no index.json', () => makeZip({ 'term_bank_1.json': JM_TERMS })],
     ['invalid index.json', () => makeZip({ 'term_bank_1.json': JM_TERMS, 'index.json': strToU8('{"title": "x",') })],

@@ -15,7 +15,7 @@ watches:
 - Unplayable media (including mock `mock://media/*`) falls back transparently to a virtual wall clock (`clock.simulated`) so subtitles, seek, repeat, and breakdown stay usable.
 
 ## Selectors (`data-testid`)
-- Library & Series: `data-testid="series-<id>"`, `data-testid="edit-series-btn"`, `data-testid="edit-series-dialog"`, `data-testid="series-auto-jimaku-btn"`, `data-testid="series-episodes-empty"`, `data-testid="delete-episode-dialog"`.
+- Library & Series: `data-testid="series-<id>"`, `data-testid="anime-import-btn"`, `data-testid="anime-import-dialog"`, `data-testid="anime-import-confirm-btn"`, `data-testid="anime-import-cancel-btn"`, `data-testid="edit-series-btn"`, `data-testid="edit-series-dialog"`, `data-testid="series-auto-jimaku-btn"`, `data-testid="series-episodes-empty"`, `data-testid="delete-episode-dialog"`.
 - Player & HUD: `data-testid="player"`, `data-testid="player-hud"`, `data-testid="player-time"`, `data-testid="blind-toggle"`, `data-testid="speed-button"`, `data-testid="fullscreen-toggle"`, `data-testid="player-panel-pane"`, `data-testid="subs-hidden-badge"`, `data-testid="repeat-count"`.
 - Subtitles & Tracks: `data-testid="overlay-cue"`, `data-testid="overlay-secondary-cue"`, `data-testid="sub-overlay-hidden"`, `data-testid="track-furigana-mode"`, `data-testid="track-delay-primary"`, `data-testid="track-delay-secondary"`, `data-testid="track-secondary-off"`, `data-testid="track-add-file"`, `data-testid="track-auto-jimaku"`, `data-testid="add-subtitle-dialog"`, `data-testid="add-subtitle-cancel-btn"`, `data-testid="add-subtitle-confirm-btn"`.
 - Transcript: `data-testid="transcript-row"`, `data-testid="transcript-actor"`, `data-testid="transcript-secondary"`, `data-testid="cue-cached"`, `data-testid="cue-caching"`.
@@ -32,6 +32,7 @@ watches:
 - Compact player decode notice (`.k-player__notice`) shares the `8px + safe-area` horizontal inset of `.k-player__compact-transcript`, and transcript auto-follow aligns scrolled rows to whole-row boundaries below the toolbar divider so no clipped speaker-tag sliver protrudes.
 - `EditSeriesDialog` guards initial and manual AniList searches with a shared monotonic request sequence so slow earlier responses never overwrite newer search results or cleared fallback candidates.
 - Auto-fetch Jimaku (`series-auto-jimaku-btn` and `track-auto-jimaku`) shares a synchronous per-series lock in `useAnimeStore` (`disabled` + `aria-busy` while in flight, unlocking on completion or error), paired with host/server-side `autoFetchJimaku` coalescing and active download deduplication so rapid double-clicks create only one round of subtitle tasks.
+- `ImportSeriesDialog` (`anime-import-dialog`) locks `anime-import-confirm-btn` synchronously via a `busyRef` (`disabled` + `aria-busy="true"`, cancel/Escape disabled while in flight) so same-frame double clicks call `anime.importSeries` exactly once and open the new series once.
 - Manual subtitle import (`add-subtitle-dialog`) synchronously locks `add-subtitle-confirm-btn` (`disabled` + `aria-busy` + `<LinearProgress />`, disabling cancel/close while in flight and unlocking cleanly on error for retry) so rapid clicks never import duplicate tracks.
 
 ## Gotchas
@@ -40,6 +41,7 @@ watches:
 
 ## Source Anchors
 - `packages/ui/src/features/anime/AnimeLibrary.tsx`
+- `packages/ui/src/features/anime/ImportSeriesDialog.tsx`
 - `packages/ui/src/features/anime/SeriesDetail.tsx`
 - `packages/ui/src/features/anime/EditSeriesDialog.tsx`
 - `packages/ui/src/features/anime/player/Player.tsx`
