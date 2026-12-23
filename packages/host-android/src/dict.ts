@@ -25,6 +25,7 @@ import {
   findDictPreset,
   inferDictionaryKind,
   lookupPrefixBatch,
+  matchesReplacementDictionary,
   normalizeZipEntryPath,
   parseYomitanIndex,
   parseYomitanMetaRow,
@@ -124,6 +125,7 @@ class ImportSession {
     private readonly ctx: HostContext,
     private readonly dictId: string,
     private readonly title: () => string,
+    private readonly presetId?: string,
   ) {
     this.acc = new MetaRowAccumulator(dictId);
   }
@@ -216,7 +218,14 @@ class ImportSession {
     if (now - this.lastEmitAt < PROGRESS_INTERVAL_MS && rows - this.lastEmitRows < PROGRESS_ROW_STEP) return;
     this.lastEmitAt = now;
     this.lastEmitRows = rows;
-    this.ctx.emit({ type: 'dict-import-progress', dictId: this.dictId, title: this.title(), phase: 'importing', processedRows: rows });
+    this.ctx.emit({
+      type: 'dict-import-progress',
+      dictId: this.dictId,
+      ...(this.presetId !== undefined ? { presetId: this.presetId } : {}),
+      title: this.title(),
+      phase: 'importing',
+      processedRows: rows,
+    });
   }
 }
 
@@ -363,7 +372,8 @@ export function createDictionaryService(ctx: HostContext): AndroidDictionaryServ
     }
     const url = source.url ?? preset?.downloadUrl;
     if (!url) throw new KotoriError('invalid-argument', 'importZip needs one of bytes, filePath, url or presetId');
-    emit({ type: 'dict-import-progress', dictId, title, phase: 'downloading', processedRows: 0 });
+    const presetField = preset !== undefined ? { presetId: preset.id } : {};
+    emit({ type: 'dict-import-progress', dictId, ...presetField, title, phase: 'downloading', processedRows: 0 });
     try {
       if (deps.downloadToFile) {
         const dir = `${deps.dataRoot}/cache/dict`;
@@ -381,7 +391,7 @@ export function createDictionaryService(ctx: HostContext): AndroidDictionaryServ
               const now = deps.now();
               if (now - lastAt < PROGRESS_INTERVAL_MS) return;
               lastAt = now;
-              emit({ type: 'dict-import-progress', dictId, title, phase: 'downloading', processedRows: 0 });
+              emit({ type: 'dict-import-progress', dictId, ...presetField, title, phase: 'downloading', processedRows: 0 });
             },
           });
         } catch (error) {
@@ -399,7 +409,7 @@ export function createDictionaryService(ctx: HostContext): AndroidDictionaryServ
     }
   };
 
-  /** Mark `dictId` ready and drop older dictionaries with the same title — one transaction. */
+  /** Mark `dictId` ready and drop older matching dictionaries — one transaction. */
   const finalize = async (dictId: string, session: ImportSession, source: DictionaryImportSource, preset: RecommendedDictPreset | undefined): Promise<DictionaryInfo> => {
     const index = session.index;
     if (!index) throw new KotoriError('parse', 'not a Yomitan dictionary: index.json missing or invalid');
@@ -407,12 +417,23 @@ export function createDictionaryService(ctx: HostContext): AndroidDictionaryServ
     const dicts = tx.objectStore('dictionaries');
     const all = await dicts.getAll();
     const ready = all.filter((d) => d.status === 'ready' && d.id !== dictId);
-    const previous = sortDictionaries(ready.filter((d) => d.title === index.title))[0];
     // Stored (merged per expression + mode) meta records, matching the desktop `dict_meta` row count.
     const metaCount = await tx.objectStore('dictMeta').count(dictKeyRange(dictId));
     const attribution = source.attribution ?? preset?.attribution ?? index.attribution ?? index.author;
     const indexUrl = source.indexUrl ?? preset?.indexUrl ?? index.indexUrl;
+    // Only explicit archive download URLs (never generic homepage `index.url`) participate in sourceUrl replacement matching.
     const sourceUrl = source.url ?? preset?.downloadUrl ?? index.downloadUrl;
+    const matchedPrevious = sortDictionaries(
+      ready.filter((d) =>
+        matchesReplacementDictionary(d, {
+          id: dictId,
+          title: index.title,
+          ...(sourceUrl !== undefined ? { sourceUrl } : {}),
+          ...(indexUrl !== undefined ? { indexUrl } : {}),
+        }),
+      ),
+    );
+    const previous = matchedPrevious[0];
     const info: DictionaryInfo = {
       id: dictId,
       title: index.title,
@@ -429,7 +450,7 @@ export function createDictionaryService(ctx: HostContext): AndroidDictionaryServ
       importedAt: deps.now(),
     };
     const ops: Promise<unknown>[] = [dicts.put(info)];
-    for (const old of ready.filter((d) => d.title === index.title)) ops.push(...deleteRows(tx, old.id), dicts.delete(old.id));
+    for (const old of matchedPrevious) ops.push(...deleteRows(tx, old.id), dicts.delete(old.id));
     await Promise.all([...ops, tx.done]);
     return info;
   };
@@ -482,10 +503,11 @@ export function createDictionaryService(ctx: HostContext): AndroidDictionaryServ
     });
     let archive: ResolvedArchive | undefined;
     let session: ImportSession | undefined;
+    const presetField = preset !== undefined ? { presetId: preset.id } : {};
     try {
       archive = await resolveArchive(source, dictId, preset, title);
-      emit({ type: 'dict-import-progress', dictId, title, phase: 'importing', processedRows: 0 });
-      const newSession = (): ImportSession => new ImportSession(ctx, dictId, () => session?.index?.title ?? title);
+      emit({ type: 'dict-import-progress', dictId, ...presetField, title, phase: 'importing', processedRows: 0 });
+      const newSession = (): ImportSession => new ImportSession(ctx, dictId, () => session?.index?.title ?? title, preset?.id);
       session = newSession();
       try {
         await ingestStream(session, await archive.open());
@@ -500,14 +522,14 @@ export function createDictionaryService(ctx: HostContext): AndroidDictionaryServ
       }
       if (session.index) title = session.index.title;
       const info = await finalize(dictId, session, source, preset);
-      emit({ type: 'dict-import-progress', dictId, title: info.title, phase: 'ready', processedRows: session.processedRows });
+      emit({ type: 'dict-import-progress', dictId, ...presetField, title: info.title, phase: 'ready', processedRows: session.processedRows });
       return info;
     } catch (error) {
       const failure = KotoriError.wrap(error, 'parse');
       await purge(dictId).catch((e: unknown) => {
         console.warn('[kotori:host-android] failed to purge aborted dictionary import', e);
       });
-      emit({ type: 'dict-import-progress', dictId, title, phase: 'failed', processedRows: session?.processedRows ?? 0, error: failure.message });
+      emit({ type: 'dict-import-progress', dictId, ...presetField, title, phase: 'failed', processedRows: session?.processedRows ?? 0, error: failure.message });
       throw failure;
     } finally {
       await archive?.cleanup?.();

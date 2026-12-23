@@ -21,6 +21,7 @@ import {
   inferDictionaryKind,
   isUsableDictionary,
   lookupPrefixBatch,
+  matchesReplacementDictionary,
   normalizeZipEntryPath,
   parseYomitanIndex,
   parseYomitanMetaRow,
@@ -51,6 +52,8 @@ const BUFFER_CHUNK = 1 << 20;
 export interface DictImportOptions {
   /** Pre-allocated id (lets callers emit `downloading` progress before import starts). */
   readonly dictId?: string;
+  /** Optional preset id when imported from `RECOMMENDED_DICT_PRESETS` (threaded into progress events). */
+  readonly presetId?: string;
   /** Title shown while importing (preset title / file name) until `index.json` is parsed. */
   readonly fallbackTitle?: string;
   readonly attribution?: string;
@@ -63,6 +66,7 @@ export interface DictImportOptions {
 
 export interface DictImportProgress {
   readonly dictId: string;
+  readonly presetId?: string;
   readonly title: string;
   readonly phase: 'importing' | 'ready' | 'failed';
   readonly processedRows: number;
@@ -223,7 +227,14 @@ export class DictionaryRepository {
     const report = (phase: DictImportProgress['phase'], processedRows: number, error?: string): void => {
       if (!onProgress) return;
       try {
-        onProgress({ dictId, title, phase, processedRows, ...(error !== undefined ? { error } : {}) });
+        onProgress({
+          dictId,
+          ...(options.presetId !== undefined ? { presetId: options.presetId } : {}),
+          title,
+          phase,
+          processedRows,
+          ...(error !== undefined ? { error } : {}),
+        });
       } catch {
         // progress listeners never break an import
       }
@@ -431,20 +442,29 @@ export class DictionaryRepository {
 
   private finalize(dictId: string, index: YomitanIndex, state: ImportState, options: DictImportOptions, now: number): DictionaryInfo {
     return transaction(this.db, () => {
-      const previous = all<{ id: string; priority: number; enabled: number }>(
-        this.db,
-        "SELECT id, priority, enabled FROM dictionaries WHERE title = ? AND status = 'ready' AND id != ? ORDER BY priority ASC",
-        index.title,
-        dictId,
-      );
-      const first = previous[0];
-      const priority = first ? num(first.priority) : num(one<{ p: number }>(this.db, "SELECT COALESCE(MAX(priority), -1) + 1 AS p FROM dictionaries WHERE status = 'ready'")?.p ?? 0);
-      const enabled = first ? num(first.enabled) !== 0 : true;
       const metaCount = num(one<{ n: number }>(this.db, 'SELECT COUNT(*) AS n FROM dict_meta WHERE dict_id = ?', dictId)?.n ?? 0);
       const kind = inferDictionaryKind({ terms: state.terms, pitch: state.pitchRows, freq: state.freqRows });
       const attribution = options.attribution ?? index.attribution ?? index.author;
-      const sourceUrl = options.sourceUrl ?? index.downloadUrl ?? index.url;
+      // Match replacements only on an explicit archive download URL or indexUrl — never on a generic homepage `index.url`.
+      const explicitSourceUrl = options.sourceUrl ?? index.downloadUrl;
+      const sourceUrl = explicitSourceUrl ?? index.url;
       const indexUrl = options.indexUrl ?? index.indexUrl;
+      const ready = all(
+        this.db,
+        `SELECT ${DICT_COLUMNS} FROM dictionaries WHERE status = 'ready' AND id != ? ORDER BY priority ASC, imported_at ASC, id ASC`,
+        dictId,
+      ).map(toInfo);
+      const previous = ready.filter((existing) =>
+        matchesReplacementDictionary(existing, {
+          id: dictId,
+          title: index.title,
+          ...(explicitSourceUrl !== undefined ? { sourceUrl: explicitSourceUrl } : {}),
+          ...(indexUrl !== undefined ? { indexUrl } : {}),
+        }),
+      );
+      const first = previous[0];
+      const priority = first ? first.priority : num(one<{ p: number }>(this.db, "SELECT COALESCE(MAX(priority), -1) + 1 AS p FROM dictionaries WHERE status = 'ready'")?.p ?? 0);
+      const enabled = first ? first.enabled : true;
       run(
         this.db,
         "UPDATE dictionaries SET title = ?, revision = ?, kind = ?, status = 'ready', priority = ?, enabled = ?, term_count = ?, meta_count = ?, attribution = ?, source_url = ?, index_url = ?, imported_at = ? WHERE id = ?",

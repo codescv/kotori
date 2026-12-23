@@ -8,6 +8,7 @@ import {
   findDictPreset,
   KotoriError,
   lookupPrefixBatch,
+  matchesReplacementDictionary,
   enrichVocabBatch,
   type CompactTermRecord,
   type DictionaryHost,
@@ -67,10 +68,11 @@ export function createMockDictHost({ seeded, delay, emit, track, newId }: MockDi
       if (src.bytes && src.bytes.length >= 2 && !(src.bytes[0] === 0x50 && src.bytes[1] === 0x4b)) throw new KotoriError('invalid-argument', `${fileName} is not a ZIP archive`);
 
       const seededInfo = MOCK_DICTIONARIES.find((d) => d.id === preset?.id);
-      const id = preset?.id ?? newId('dict');
+      const id = newId('dict');
       const title = seededInfo?.title ?? preset?.title ?? fileName.replace(/\.zip$/i, '');
+      const presetField = preset !== undefined ? { presetId: preset.id } : {};
       const progress = (phase: 'downloading' | 'importing' | 'ready' | 'failed', processedRows: number): void =>
-        emit({ type: 'dict-import-progress', dictId: id, title, phase, processedRows });
+        emit({ type: 'dict-import-progress', dictId: id, ...presetField, title, phase, processedRows });
 
       if (preset || src.url) {
         progress('downloading', 0);
@@ -81,16 +83,30 @@ export function createMockDictHost({ seeded, delay, emit, track, newId }: MockDi
         await delay();
       }
 
-      // Blue-green: the replacement inherits priority / enabled of the old copy.
-      const previous = dictionaries.find((d) => d.id === id);
-      if (seededInfo) {
-        const fresh = createMockDictionaryData();
-        terms = [...terms.filter((t) => t.dictId !== id), ...fresh.terms.filter((t) => t.dictId === id)];
-        meta = [...meta.filter((m) => m.dictId !== id), ...fresh.meta.filter((m) => m.dictId === id)];
-      }
       const attribution = src.attribution ?? preset?.attribution ?? seededInfo?.attribution;
       const sourceUrl = src.url ?? preset?.downloadUrl;
       const indexUrl = src.indexUrl ?? preset?.indexUrl;
+      // Blue-green: match prior ready copy by title/sourceUrl/indexUrl (same helper as real hosts),
+      // inheriting priority/enabled and replacing its rows under the fresh opaque `dict-*` id.
+      const matchedPrevious = sorted().filter((d) =>
+        matchesReplacementDictionary(d, {
+          id,
+          title,
+          ...(sourceUrl !== undefined ? { sourceUrl } : {}),
+          ...(indexUrl !== undefined ? { indexUrl } : {}),
+        }),
+      );
+      const previous = matchedPrevious[0];
+      const replacedIds = new Set(matchedPrevious.map((d) => d.id));
+      if (replacedIds.size > 0) {
+        terms = terms.filter((t) => !replacedIds.has(t.dictId));
+        meta = meta.filter((m) => !replacedIds.has(m.dictId));
+      }
+      if (seededInfo) {
+        const fresh = createMockDictionaryData();
+        terms = [...terms, ...fresh.terms.filter((t) => t.dictId === seededInfo.id).map((t) => ({ ...t, dictId: id }))];
+        meta = [...meta, ...fresh.meta.filter((m) => m.dictId === seededInfo.id).map((m) => ({ ...m, dictId: id }))];
+      }
       const info: DictionaryInfo = {
         id,
         title,
@@ -106,7 +122,7 @@ export function createMockDictHost({ seeded, delay, emit, track, newId }: MockDi
         ...(indexUrl !== undefined ? { indexUrl } : {}),
         importedAt: Date.now(),
       };
-      dictionaries = [...dictionaries.filter((d) => d.id !== id), info];
+      dictionaries = [...dictionaries.filter((d) => !replacedIds.has(d.id) && d.id !== id), info];
       progress('ready', 7_500);
       return info;
     },

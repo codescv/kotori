@@ -13,6 +13,7 @@
  * Gloss texts are short original paraphrases written for Kotori's fixtures.
  */
 import {
+  findDictPreset,
   normalizeTermReading,
   termLookupKeys,
   type CompactSense,
@@ -28,6 +29,9 @@ export const MOCK_PITCH_ID = 'kanjium-pitch';
 export const MOCK_FREQ_ID = 'jpdb-freq';
 
 const IMPORTED_AT = Date.UTC(2026, 9, 22);
+const WTY_PRESET = findDictPreset(MOCK_WTY_ID)!;
+const PITCH_PRESET = findDictPreset(MOCK_PITCH_ID)!;
+const FREQ_PRESET = findDictPreset(MOCK_FREQ_ID)!;
 
 export const MOCK_DICTIONARIES: readonly DictionaryInfo[] = [
   {
@@ -41,7 +45,8 @@ export const MOCK_DICTIONARIES: readonly DictionaryInfo[] = [
     termCount: 187_449,
     metaCount: 0,
     attribution: 'Wiktionary / Kaikki.org / yomidevs wty contributors',
-    sourceUrl: 'https://huggingface.co/datasets/daxida/wty-release',
+    sourceUrl: WTY_PRESET.downloadUrl,
+    ...(WTY_PRESET.indexUrl !== undefined ? { indexUrl: WTY_PRESET.indexUrl } : {}),
     importedAt: IMPORTED_AT,
   },
   {
@@ -55,7 +60,7 @@ export const MOCK_DICTIONARIES: readonly DictionaryInfo[] = [
     termCount: 0,
     metaCount: 124_137,
     attribution: 'Uros Ozvatic (Kanjium), EDRDG, packaged by toasted-nutbread',
-    sourceUrl: 'https://github.com/toasted-nutbread/yomichan-pitch-accent-dictionary',
+    sourceUrl: PITCH_PRESET.downloadUrl,
     importedAt: IMPORTED_AT,
   },
   {
@@ -69,6 +74,7 @@ export const MOCK_DICTIONARIES: readonly DictionaryInfo[] = [
     termCount: 0,
     metaCount: 338_814,
     attribution: 'Data from jpdb.io, packaged by Kuuuube & Gecko',
+    sourceUrl: FREQ_PRESET.downloadUrl,
     importedAt: IMPORTED_AT,
   },
 ];

@@ -4,7 +4,7 @@
  * are shown verbatim in the settings UI. Commercial dictionaries are never
  * named or linked — users import any other Yomitan v3 `.zip` generically.
  */
-import type { RecommendedDictPreset } from '../types';
+import type { DictionaryInfo, RecommendedDictPreset } from '../types';
 
 const WTY_BASE = 'https://huggingface.co/datasets/daxida/wty-release/resolve/main/latest';
 const JMDICT_BASE = 'https://github.com/yomidevs/jmdict-yomitan/releases/latest/download';
@@ -71,7 +71,96 @@ export const RECOMMENDED_DICT_PRESETS: readonly RecommendedDictPreset[] = [
   },
 ];
 
+function nonEmptyTrimmed(value: string | undefined): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const trimmed = value.trim();
+  return trimmed === '' ? undefined : trimmed;
+}
+
 /** Preset by id (`undefined` when unknown). */
 export function findDictPreset(id: string): RecommendedDictPreset | undefined {
   return RECOMMENDED_DICT_PRESETS.find((p) => p.id === id);
+}
+
+/**
+ * Whether an installed dictionary corresponds to a recommended preset.
+ *
+ * Real hosts assign opaque `dict_*` IDs (see `types.ts`: `id` is opaque), so
+ * matching checks stable download/update URLs first and falls back to `id` for
+ * legacy/mock fixtures.
+ */
+export function matchesPresetDictionary(
+  dict: Pick<DictionaryInfo, 'id' | 'sourceUrl' | 'indexUrl'>,
+  preset: Pick<RecommendedDictPreset, 'id' | 'downloadUrl' | 'indexUrl'>,
+): boolean {
+  const dictSource = nonEmptyTrimmed(dict.sourceUrl);
+  const presetDownload = nonEmptyTrimmed(preset.downloadUrl);
+  if (dictSource !== undefined && presetDownload !== undefined && dictSource === presetDownload) return true;
+
+  const dictIndex = nonEmptyTrimmed(dict.indexUrl);
+  const presetIndex = nonEmptyTrimmed(preset.indexUrl);
+  if (dictIndex !== undefined && presetIndex !== undefined && dictIndex === presetIndex) return true;
+
+  const dictId = nonEmptyTrimmed(dict.id);
+  const presetId = nonEmptyTrimmed(preset.id);
+  return dictId !== undefined && presetId !== undefined && dictId === presetId;
+}
+
+/** Find the first ready dictionary installed for `preset` (if any). */
+export function findPresetDictionary(
+  dictionaries: readonly DictionaryInfo[],
+  preset: Pick<RecommendedDictPreset, 'id' | 'downloadUrl' | 'indexUrl'>,
+): DictionaryInfo | undefined {
+  return dictionaries.find((d) => d.status === 'ready' && matchesPresetDictionary(d, preset));
+}
+
+/** Whether `preset` has a `status === 'ready'` dictionary installed. */
+export function isPresetInstalled(
+  dictionaries: readonly DictionaryInfo[],
+  preset: Pick<RecommendedDictPreset, 'id' | 'downloadUrl' | 'indexUrl'>,
+): boolean {
+  return findPresetDictionary(dictionaries, preset) !== undefined;
+}
+
+/** Identity fields considered when locating prior ready copies for blue-green replacement. */
+export interface DictionaryReplacementIdentity {
+  readonly id?: string;
+  readonly title: string;
+  /**
+   * Explicit download/archive URL (from preset, import URL, or `index.downloadUrl`).
+   * Callers MUST NOT pass a generic homepage `index.url` here, or two distinct
+   * zip uploads from the same repository could collide.
+   */
+  readonly sourceUrl?: string;
+  /** Standalone `index.json` update URL. */
+  readonly indexUrl?: string;
+}
+
+/**
+ * Whether an existing dictionary row should be blue-green replaced by `incoming`.
+ *
+ * Matches only `status === 'ready'` rows with `existing.id !== incoming.id` when
+ * the exact title matches OR an explicit non-empty download `sourceUrl` matches
+ * OR an explicit non-empty `indexUrl` matches.
+ */
+export function matchesReplacementDictionary(
+  existing: Pick<DictionaryInfo, 'id' | 'title' | 'status' | 'sourceUrl' | 'indexUrl'>,
+  incoming: DictionaryReplacementIdentity,
+): boolean {
+  if (existing.status !== 'ready') return false;
+  if (incoming.id !== undefined && existing.id === incoming.id) return false;
+
+  const existingTitle = nonEmptyTrimmed(existing.title);
+  const incomingTitle = nonEmptyTrimmed(incoming.title);
+  if (existingTitle !== undefined && incomingTitle !== undefined && existingTitle === incomingTitle) return true;
+
+  const existingSource = nonEmptyTrimmed(existing.sourceUrl);
+  const incomingSource = nonEmptyTrimmed(incoming.sourceUrl);
+  if (existingSource !== undefined && incomingSource !== undefined && existingSource === incomingSource) return true;
+
+  const existingIndex = nonEmptyTrimmed(existing.indexUrl);
+  const incomingIndex = nonEmptyTrimmed(incoming.indexUrl);
+  if (existingIndex !== undefined && incomingIndex !== undefined && existingIndex === incomingIndex) return true;
+
+  return false;
 }

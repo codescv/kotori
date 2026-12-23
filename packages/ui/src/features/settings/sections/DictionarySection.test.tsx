@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { RECOMMENDED_DICT_PRESETS } from '@kotori/core';
+import { RECOMMENDED_DICT_PRESETS, findDictPreset, type DictionaryHost, type DictionaryInfo } from '@kotori/core';
 import { dispatchBackNavigation } from '../../../app/routes';
 import { HostProvider } from '../../../host/HostContext';
 import { createMockPlatformHost, type MockHostOptions, type MockPlatformHost } from '../../../host/mock-host';
@@ -103,7 +103,7 @@ describe('DictionarySection (Settings → 词典与查词)', () => {
     await waitFor(() => expect(rowIds()).toHaveLength(RECOMMENDED_DICT_PRESETS.length));
     expect(host.calls.get('dict.importZip')).toBe(2);
     for (const p of RECOMMENDED_DICT_PRESETS) {
-      expect(screen.getByTestId(`dict-row-${p.id}`)).toBeInTheDocument();
+      expect(screen.getByTestId(`dict-preset-install-${p.id}`).textContent).toBe('重新下载更新');
     }
     expect(screen.getByTestId('dict-install-all-presets-btn').textContent).toContain('全部推荐词典已安装');
     expect(screen.getByTestId('dict-summary').textContent).toContain(`已安装 ${RECOMMENDED_DICT_PRESETS.length} 本词典`);
@@ -149,8 +149,13 @@ describe('DictionarySection (Settings → 词典与查词)', () => {
     await act(async () => {
       fireEvent.click(screen.getByTestId('dict-preset-install-wty-ja-zh'));
     });
-    await waitFor(() => expect(screen.getByTestId('dict-row-wty-ja-zh')).toBeInTheDocument());
-    expect(screen.getByTestId('dict-import-progress-wty-ja-zh')).toHaveAttribute('data-phase', 'ready');
+    await waitFor(() => expect(rowIds()).toHaveLength(1));
+    const [imported] = await host.dict!.list();
+    expect(imported?.id).toMatch(/^dict-/);
+    expect(screen.getByTestId(`dict-row-${imported!.id}`)).toBeInTheDocument();
+    expect(screen.getByTestId(`dict-import-progress-${imported!.id}`)).toHaveAttribute('data-phase', 'ready');
+    // Provisional `wty-ja-zh` row was superseded by the host-assigned opaque id (single progress row).
+    expect(screen.queryByTestId('dict-import-progress-wty-ja-zh')).toBeNull();
     expect(host.calls.get('dict.importZip')).toBe(1);
     expect(screen.getByTestId('dict-preset-install-wty-ja-zh').textContent).toBe('重新下载更新');
   });
@@ -163,9 +168,11 @@ describe('DictionarySection (Settings → 词典与查词)', () => {
       fireEvent.click(btn);
     });
     expect(host.calls.get('dict.importZip')).toBe(1);
-    await waitFor(() => expect(screen.getByTestId('dict-row-wty-ja-zh')).toBeInTheDocument());
+    await waitFor(() => expect(rowIds()).toHaveLength(1));
+    const [imported] = await host.dict!.list();
+    expect(screen.getByTestId(`dict-row-${imported!.id}`)).toBeInTheDocument();
     expect(host.calls.get('dict.importZip')).toBe(1);
-    expect(rowIds()).toEqual(['dict-row-wty-ja-zh']);
+    expect(rowIds()).toEqual([`dict-row-${imported!.id}`]);
   });
 
   it('rapid double click on install-all runs a single batch (one import per missing preset)', async () => {
@@ -258,6 +265,120 @@ describe('DictionarySection (Settings → 词典与查词)', () => {
     const host = await setup({}, true);
     fireEvent.click(screen.getByTestId('dict-preset-guide-jpdb-freq'));
     expect(host.calls.get('dict.openExternal') ?? host.calls.get('files.openExternal')).toBe(1);
+  });
+
+  it('recognizes opaque host dict_* rows by sourceUrl, updates header CTA, and marks PresetRow busy from presetId progress', async () => {
+    const jmdict = findDictPreset('jmdict-en')!;
+    const jitendex = findDictPreset('jitendex')!;
+    const wty = findDictPreset('wty-ja-zh')!;
+    const opaqueRows: DictionaryInfo[] = [
+      {
+        id: 'dict_sample0000000001',
+        title: 'wty-ja-zh',
+        revision: '2026-12-09',
+        kind: 'term',
+        status: 'ready',
+        priority: 0,
+        enabled: true,
+        termCount: 187_449,
+        metaCount: 0,
+        attribution: wty.attribution,
+        sourceUrl: wty.downloadUrl,
+        ...(wty.indexUrl !== undefined ? { indexUrl: wty.indexUrl } : {}),
+        importedAt: Date.UTC(2026, 11, 9),
+      },
+      {
+        id: 'dict_sample0000000002',
+        title: 'JMdict [2026-12-09]',
+        revision: '2026-12-09',
+        kind: 'term',
+        status: 'ready',
+        priority: 1,
+        enabled: true,
+        termCount: 200_000,
+        metaCount: 0,
+        attribution: jmdict.attribution,
+        sourceUrl: jmdict.downloadUrl,
+        ...(jmdict.indexUrl !== undefined ? { indexUrl: jmdict.indexUrl } : {}),
+        importedAt: Date.UTC(2026, 11, 9),
+      },
+      {
+        id: 'dict_sample0000000003',
+        title: 'Jitendex.org [2026-11-23]',
+        revision: '2026-11-23',
+        kind: 'term',
+        status: 'ready',
+        priority: 2,
+        enabled: true,
+        termCount: 200_000,
+        metaCount: 0,
+        attribution: jitendex.attribution,
+        sourceUrl: jitendex.downloadUrl,
+        importedAt: Date.UTC(2026, 11, 9),
+      },
+    ];
+    const base = createMockPlatformHost({ latencyMs: 0, dictionaries: 'empty' });
+    const dictHost: DictionaryHost = {
+      list: async () => opaqueRows,
+      importZip: async () => opaqueRows[0]!,
+      update: async () => opaqueRows[0]!,
+      remove: async () => {},
+      enrichVocab: async () => ({}),
+      lookupPrefix: async () => [],
+    };
+    const host: MockPlatformHost = { ...base, dict: dictHost };
+
+    render(
+      <HostProvider host={host}>
+        <DictionarySection />
+      </HostProvider>,
+    );
+    await waitFor(() => expect(useDictStore.getState().loaded).toBe(true));
+    fireEvent.click(screen.getByTestId('dict-manage-btn'));
+
+    // 3/5 installed via opaque dict_* IDs -> header CTA shows remaining 2, matched presets show 已安装 + 重新下载更新.
+    expect(screen.getByTestId('dict-install-all-presets-btn').textContent).toContain('待下载 2 本');
+    for (const pid of ['wty-ja-zh', 'jmdict-en', 'jitendex'] as const) {
+      expect(screen.getByTestId(`dict-preset-${pid}`).textContent).toContain('已安装');
+      expect(screen.getByTestId(`dict-preset-install-${pid}`).textContent).toBe('重新下载更新');
+    }
+    expect(screen.getByTestId('dict-preset-install-kanjium-pitch').textContent).toBe('一键下载并导入');
+    expect(screen.getByTestId('dict-preset-install-jpdb-freq').textContent).toBe('一键导入');
+
+    // Active host progress under opaque dict_* id with presetId marks the matching PresetRow busy.
+    act(() =>
+      host.emit({
+        type: 'dict-import-progress',
+        dictId: 'dict_live_kanjium',
+        presetId: 'kanjium-pitch',
+        title: 'Kanjium 日语音高重音词典',
+        phase: 'downloading',
+        processedRows: 0,
+      }),
+    );
+    expect(screen.getByTestId('dict-preset-install-kanjium-pitch')).toBeDisabled();
+    expect(screen.getByTestId('dict-preset-install-kanjium-pitch')).toHaveAttribute('aria-busy', 'true');
+    expect(screen.getByTestId('dict-preset-install-jmdict-en')).not.toBeDisabled();
+
+    // When all 5 presets are installed under opaque dict_* IDs, header CTA shows 全部推荐词典已安装.
+    const allFive = RECOMMENDED_DICT_PRESETS.map((p, idx) => ({
+      id: `dict_all_${idx}`,
+      title: `${p.title} [2026-12-23]`,
+      revision: '2026-12-23',
+      kind: p.kind,
+      status: 'ready' as const,
+      priority: idx,
+      enabled: true,
+      termCount: 100,
+      metaCount: 0,
+      sourceUrl: p.downloadUrl,
+      ...(p.indexUrl !== undefined ? { indexUrl: p.indexUrl } : {}),
+      importedAt: Date.UTC(2026, 11, 23),
+    }));
+    act(() => {
+      useDictStore.setState({ dictionaries: allFive, importProgress: {} });
+    });
+    expect(screen.getByTestId('dict-install-all-presets-btn').textContent).toContain('全部推荐词典已安装');
   });
 
   it('hosts without dictionary support show a notice', async () => {

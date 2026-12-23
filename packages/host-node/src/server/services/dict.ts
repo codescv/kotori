@@ -51,11 +51,19 @@ export function createDictService(deps: DictServiceDeps): DictionaryHost {
   const cacheDir = join(deps.dataDir, 'cache');
 
   const progress = (p: DictImportProgress): void => {
-    deps.emit({ type: 'dict-import-progress', dictId: p.dictId, title: p.title, phase: p.phase, processedRows: p.processedRows, ...(p.error !== undefined ? { error: p.error } : {}) });
+    deps.emit({
+      type: 'dict-import-progress',
+      dictId: p.dictId,
+      ...(p.presetId !== undefined ? { presetId: p.presetId } : {}),
+      title: p.title,
+      phase: p.phase,
+      processedRows: p.processedRows,
+      ...(p.error !== undefined ? { error: p.error } : {}),
+    });
   };
 
   /** Stream `url` to `dest`, emitting throttled `downloading` events. */
-  async function download(url: string, dest: string, dictId: string, title: string): Promise<void> {
+  async function download(url: string, dest: string, dictId: string, title: string, presetId?: string): Promise<void> {
     let res: Response;
     try {
       res = await deps.fetch(url, { headers: { 'user-agent': 'Kotori/0.1 (+https://github.com/kotori)' }, redirect: 'follow' });
@@ -63,7 +71,8 @@ export function createDictService(deps: DictServiceDeps): DictionaryHost {
       throw new KotoriError('network', `Cannot reach ${new URL(url).host}: ${error instanceof Error ? error.message : String(error)}`, { cause: error });
     }
     if (!res.ok) throw new KotoriError('network', `HTTP ${res.status} downloading ${url}`, { details: { status: res.status } });
-    deps.emit({ type: 'dict-import-progress', dictId, title, phase: 'downloading', processedRows: 0 });
+    const presetField = presetId !== undefined ? { presetId } : {};
+    deps.emit({ type: 'dict-import-progress', dictId, ...presetField, title, phase: 'downloading', processedRows: 0 });
     await mkdir(cacheDir, { recursive: true });
     if (!res.body) {
       const bytes = new Uint8Array(await res.arrayBuffer());
@@ -76,7 +85,7 @@ export function createDictService(deps: DictServiceDeps): DictionaryHost {
       const t = Date.now();
       if (t - last < DOWNLOAD_EVENT_INTERVAL_MS) return;
       last = t;
-      deps.emit({ type: 'dict-import-progress', dictId, title, phase: 'downloading', processedRows: 0 });
+      deps.emit({ type: 'dict-import-progress', dictId, ...presetField, title, phase: 'downloading', processedRows: 0 });
     });
     await pipeline(body, createWriteStream(dest));
   }
@@ -113,10 +122,12 @@ export function createDictService(deps: DictServiceDeps): DictionaryHost {
     const preset = source.presetId !== undefined ? findDictPreset(source.presetId) : undefined;
     if (source.presetId !== undefined && !preset) throw new KotoriError('invalid-argument', `Unknown dictionary preset: ${source.presetId}`, { details: { field: 'presetId' } });
 
+    const presetId = preset?.id;
     const attribution = source.attribution ?? preset?.attribution;
     const indexUrl = source.indexUrl ?? preset?.indexUrl;
     const base: DictImportOptions = {
       dictId,
+      ...(presetId !== undefined ? { presetId } : {}),
       ...(attribution !== undefined ? { attribution } : {}),
       ...(indexUrl !== undefined ? { indexUrl } : {}),
     };
@@ -146,12 +157,22 @@ export function createDictService(deps: DictServiceDeps): DictionaryHost {
     const tmp = join(cacheDir, `${dictId}.zip`);
     let downloaded = false;
     try {
-      await download(url, tmp, dictId, title);
+      await download(url, tmp, dictId, title, presetId);
       downloaded = true;
       return await importFile(tmp, { ...base, fallbackTitle: title, sourceUrl: url, now: now() });
     } catch (error) {
       // Download failures never reached the repository (which reports its own failures).
-      if (!downloaded) deps.emit({ type: 'dict-import-progress', dictId, title, phase: 'failed', processedRows: 0, error: error instanceof Error ? error.message : String(error) });
+      if (!downloaded) {
+        deps.emit({
+          type: 'dict-import-progress',
+          dictId,
+          ...(presetId !== undefined ? { presetId } : {}),
+          title,
+          phase: 'failed',
+          processedRows: 0,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
       throw error;
     } finally {
       await rm(tmp, { force: true }).catch(() => undefined);

@@ -9,12 +9,22 @@
  * stale cache entries are simply never addressed again.
  */
 import { create } from 'zustand';
-import { RECOMMENDED_DICT_PRESETS, type DictionaryInfo, type HostEvent, type PlatformHost, type VocabEnrichment, type VocabEntry } from '@kotori/core';
+import {
+  RECOMMENDED_DICT_PRESETS,
+  isPresetInstalled,
+  type DictionaryInfo,
+  type HostEvent,
+  type PlatformHost,
+  type VocabEnrichment,
+  type VocabEntry,
+} from '@kotori/core';
 
 export interface DictImportProgress {
   readonly title: string;
   readonly phase: string;
   readonly processedRows: number;
+  /** Optional preset id so UI can associate opaque host `dict_*` progress rows with a preset. */
+  readonly presetId?: string;
   readonly error?: string;
 }
 
@@ -126,22 +136,72 @@ export const useDictStore = create<DictState>()((set, get) => {
 
   const setProgress = (id: string, p: DictImportProgress): void => set((s) => ({ importProgress: { ...s.importProgress, [id]: p } }));
 
-  const runImport = async (host: PlatformHost, key: string, title: string, start: () => Promise<DictionaryInfo>): Promise<DictionaryInfo | undefined> => {
+  const runImport = async (
+    host: PlatformHost,
+    key: string,
+    title: string,
+    start: () => Promise<DictionaryInfo>,
+    presetId?: string,
+  ): Promise<DictionaryInfo | undefined> => {
     bind(host);
-    setProgress(key, { title, phase: 'importing', processedRows: 0 });
+    setProgress(key, { title, phase: 'importing', processedRows: 0, ...(presetId !== undefined ? { presetId } : {}) });
     try {
       const info = await start();
       // A stale completion for a previous host must never touch state or rebind the store.
       if (boundHost !== host) return info;
       set((s) => {
-        const { [key]: _drop, ...rest } = s.importProgress;
-        return { importProgress: { ...rest, [info.id]: { title: info.title, phase: 'ready', processedRows: info.termCount + info.metaCount } } };
+        const next: Record<string, DictImportProgress> = {};
+        for (const [k, p] of Object.entries(s.importProgress)) {
+          if (k === key) continue;
+          if (presetId !== undefined && p.presetId === presetId && k !== info.id) continue;
+          next[k] = p;
+        }
+        next[info.id] = {
+          title: info.title,
+          phase: 'ready',
+          processedRows: info.termCount + info.metaCount,
+          ...(presetId !== undefined ? { presetId } : {}),
+        };
+        return { importProgress: next };
       });
       await get().load(host);
       return info;
     } catch (e) {
       if (boundHost !== host) return undefined;
-      setProgress(key, { title, phase: 'failed', processedRows: get().importProgress[key]?.processedRows ?? 0, error: errorMessage(e) });
+      const err = errorMessage(e);
+      set((s) => {
+        // If a real host `dict_*` progress event already tracks this preset's import,
+        // update/preserve that single row and drop the provisional `[key]` entry instead of showing two error rows.
+        const hostEntry =
+          presetId !== undefined
+            ? Object.entries(s.importProgress).find(([k, p]) => k !== key && p.presetId === presetId)
+            : undefined;
+        if (hostEntry) {
+          const [hostId, existing] = hostEntry;
+          const { [key]: _drop, ...rest } = s.importProgress;
+          return {
+            importProgress: {
+              ...rest,
+              [hostId]:
+                existing.phase === 'failed'
+                  ? { ...existing, error: existing.error ?? err }
+                  : { ...existing, phase: 'failed', error: err },
+            },
+          };
+        }
+        return {
+          importProgress: {
+            ...s.importProgress,
+            [key]: {
+              title,
+              phase: 'failed',
+              processedRows: s.importProgress[key]?.processedRows ?? 0,
+              ...(presetId !== undefined ? { presetId } : {}),
+              error: err,
+            },
+          },
+        };
+      });
       return undefined;
     }
   };
@@ -184,7 +244,7 @@ export const useDictStore = create<DictState>()((set, get) => {
       if (pending) return pending;
       const dict = host.dict;
       const preset = RECOMMENDED_DICT_PRESETS.find((p) => p.id === presetId);
-      const p = runImport(host, presetId, preset?.title ?? presetId, () => dict.importZip({ presetId })).finally(() => {
+      const p = runImport(host, presetId, preset?.title ?? presetId, () => dict.importZip({ presetId }), presetId).finally(() => {
         if (presetImports.get(presetId) === p) presetImports.delete(presetId);
       });
       presetImports.set(presetId, p);
@@ -202,12 +262,8 @@ export const useDictStore = create<DictState>()((set, get) => {
         const imported: DictionaryInfo[] = [];
         try {
           await get().ensureLoaded(host);
-          const readyIds = new Set(
-            get()
-              .dictionaries.filter((d) => d.status === 'ready')
-              .map((d) => d.id),
-          );
-          const missing = RECOMMENDED_DICT_PRESETS.filter((p) => !readyIds.has(p.id));
+          const dictionaries = get().dictionaries;
+          const missing = RECOMMENDED_DICT_PRESETS.filter((p) => !isPresetInstalled(dictionaries, p));
           const targets = missing.length > 0 ? missing : RECOMMENDED_DICT_PRESETS;
           for (const preset of targets) {
             if (boundHost !== host || installAllInFlight !== batch) break;
@@ -331,20 +387,22 @@ export const useDictStore = create<DictState>()((set, get) => {
     handleEvent(host, event) {
       if (event.type !== 'dict-import-progress') return;
       bind(host);
-      // A host-assigned id supersedes the provisional `file:<name>` row of a local import.
+      // A host-assigned `dict_*` id supersedes the provisional `file:<name>` or `[presetId]` row.
       set((s) => {
         const next: Record<string, DictImportProgress> = {};
         for (const [k, p] of Object.entries(s.importProgress)) {
           if (k.startsWith('file:') && k !== event.dictId && p.title.replace(/\.zip$/i, '') === event.title) continue;
+          if (event.presetId !== undefined && k === event.presetId && k !== event.dictId) continue;
           next[k] = p;
         }
+        next[event.dictId] = {
+          title: event.title,
+          phase: event.phase,
+          processedRows: event.processedRows,
+          ...(event.presetId !== undefined ? { presetId: event.presetId } : {}),
+          ...(event.error !== undefined ? { error: event.error } : {}),
+        };
         return { importProgress: next };
-      });
-      setProgress(event.dictId, {
-        title: event.title,
-        phase: event.phase,
-        processedRows: event.processedRows,
-        ...(event.error !== undefined ? { error: event.error } : {}),
       });
       if (event.phase === 'ready') void get().load(host).catch(() => {});
     },

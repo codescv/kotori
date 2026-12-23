@@ -62,6 +62,49 @@ describe('NodeDictService in-flight import dedup', () => {
     expect(repo.list().filter((d) => d.status === 'ready')).toHaveLength(1);
   });
 
+  it('threads presetId onto dict-import-progress events and replaces date-stamped preset updates cleanly', async () => {
+    const db = openDatabase(':memory:');
+    dbs.push(db);
+    const dataDir = mkdtempSync(join(tmpdir(), 'kotori-dict-svc-'));
+    tmpDirs.push(dataDir);
+    const repo = new DictionaryRepository(db);
+    const events: HostEvent[] = [];
+    let nextTitle = 'JMdict [2026-12-09]';
+    const fakeFetch = (async () => new Response(Buffer.from(yomitanZip(nextTitle)), { status: 200 })) as unknown as typeof fetch;
+    const service = createDictService({ repo, emit: (e) => events.push(e), fetch: fakeFetch, dataDir });
+
+    const v1 = await service.importZip({ presetId: 'jmdict-en' });
+    expect(v1.id).toMatch(/^dict_/);
+    const v1Events = events.filter((e): e is Extract<HostEvent, { type: 'dict-import-progress' }> => e.type === 'dict-import-progress' && e.dictId === v1.id);
+    expect(v1Events.length).toBeGreaterThanOrEqual(2);
+    expect(v1Events.every((e) => e.presetId === 'jmdict-en')).toBe(true);
+    expect(v1Events[0]?.phase).toBe('downloading');
+    expect(v1Events.at(-1)?.phase).toBe('ready');
+
+    await service.update(v1.id, { priority: 6, enabled: false });
+    nextTitle = 'JMdict [2026-12-23]';
+    const v2 = await service.importZip({ presetId: 'jmdict-en' });
+    expect(v2.id).not.toBe(v1.id);
+    expect(v2).toMatchObject({ title: 'JMdict [2026-12-23]', priority: 6, enabled: false });
+    expect(repo.list().map((d) => d.id)).toEqual([v2.id]);
+  });
+
+  it('threads presetId onto failed download progress events', async () => {
+    const db = openDatabase(':memory:');
+    dbs.push(db);
+    const dataDir = mkdtempSync(join(tmpdir(), 'kotori-dict-svc-'));
+    tmpDirs.push(dataDir);
+    const repo = new DictionaryRepository(db);
+    const events: HostEvent[] = [];
+    const fakeFetch = (async () => new Response('boom', { status: 503 })) as unknown as typeof fetch;
+    const service = createDictService({ repo, emit: (e) => events.push(e), fetch: fakeFetch, dataDir });
+
+    await expect(service.importZip({ presetId: 'jitendex' })).rejects.toMatchObject({ code: 'network' });
+    const failed = events.find((e): e is Extract<HostEvent, { type: 'dict-import-progress' }> => e.type === 'dict-import-progress' && e.phase === 'failed');
+    expect(failed).toMatchObject({ presetId: 'jitendex', phase: 'failed' });
+    expect(failed?.dictId).toMatch(/^dict_/);
+  });
+
   it('byte / file uploads are never deduped (each is a distinct user action)', async () => {
     const { service, repo } = setup();
     const bytes = yomitanZip('Upload Dict');

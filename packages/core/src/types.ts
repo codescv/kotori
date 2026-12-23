@@ -1203,6 +1203,8 @@ export type HostEvent =
   | {
       readonly type: 'dict-import-progress';
       readonly dictId: Id;
+      /** Set when this import originated from a recommended preset (used by UI to reconcile provisional rows). */
+      readonly presetId?: string;
       readonly title: string;
       readonly phase: 'downloading' | 'importing' | 'ready' | 'failed';
       readonly processedRows: number;

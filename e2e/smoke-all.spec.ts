@@ -530,7 +530,11 @@ test.describe('@navigation-and-settings Dictionary manager double-click locks', 
       });
       await expect(presetBtn).toBeDisabled();
       await expect(presetBtn).toHaveAttribute('aria-busy', 'true');
-      await expect(page.getByTestId('dict-row-jmdict-en')).toBeVisible({ timeout: 10_000 });
+      // MockDictHost assigns an opaque `dict-*` id (mirroring real hosts); verify single progress row & installed state.
+      await expect(page.locator('[data-testid="dict-installed-list"] > li')).toHaveCount(4, { timeout: 10_000 });
+      await expect(page.locator('[data-testid="dict-installed-list"]')).toContainText('JMdict (English)');
+      await expect(page.locator('[data-testid="dict-preset-jmdict-en"]')).toContainText(/已安装|Installed|インストール済み/);
+      await expect(page.locator('[data-testid^="dict-import-progress-"]')).toHaveCount(1);
       await expect(presetBtn).toBeEnabled({ timeout: 10_000 });
       expect(await dictImports(page)).toBe(1);
 
@@ -543,10 +547,11 @@ test.describe('@navigation-and-settings Dictionary manager double-click locks', 
       });
       await expect(allBtn).toBeDisabled();
       await expect(allBtn).toHaveAttribute('aria-busy', 'true');
-      await expect(page.getByTestId('dict-row-jitendex')).toBeVisible({ timeout: 10_000 });
+      await expect(page.locator('[data-testid="dict-installed-list"] > li')).toHaveCount(5, { timeout: 10_000 });
+      await expect(page.locator('[data-testid="dict-installed-list"]')).toContainText('Jitendex');
+      await expect(page.locator('[data-testid="dict-preset-jitendex"]')).toContainText(/已安装|Installed|インストール済み/);
       await expect(allBtn).not.toHaveAttribute('aria-busy', 'true', { timeout: 10_000 });
       expect(await dictImports(page)).toBe(2);
-      await expect(page.locator('[data-testid="dict-installed-list"] > li')).toHaveCount(5);
 
       for (const scheme of ['dark', 'light'] as const) {
         await page.emulateMedia({ colorScheme: scheme });

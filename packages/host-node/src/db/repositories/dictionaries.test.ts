@@ -260,6 +260,40 @@ describe('DictionaryRepository import', () => {
     expect(count(db, 'dict_terms', other.id)).toBe(JM_TERMS.length);
   });
 
+  it('blue-green update replaces date-stamped dictionaries sharing explicit sourceUrl or indexUrl without colliding on generic homepage index.url', async () => {
+    const { db, repo } = open();
+    const downloadUrl = 'https://github.com/yomidevs/jmdict-yomitan/releases/latest/download/JMdict_english.zip';
+    const indexUrl = 'https://github.com/yomidevs/jmdict-yomitan/releases/latest/download/JMdict_english.json';
+    const v1 = await repo.importZipStream(
+      buildZip({ index: { title: 'JMdict [2026-12-09]', revision: '2026-12-09', format: 3 }, terms: [JM_TERMS] }),
+      { sourceUrl: downloadUrl, indexUrl },
+    );
+    repo.update(v1.id, { priority: 4, enabled: false });
+
+    // Newer upstream archive bumps the date embedded in `index.json` `title`, keeping the same download URL.
+    const v2 = await repo.importZipStream(
+      buildZip({ index: { title: 'JMdict [2026-12-23]', revision: '2026-12-23', format: 3 }, terms: [JM_TERMS.slice(0, 3)] }),
+      { sourceUrl: downloadUrl, indexUrl },
+    );
+    expect(v2.id).not.toBe(v1.id);
+    expect(v2).toMatchObject({ title: 'JMdict [2026-12-23]', revision: '2026-12-23', priority: 4, enabled: false, termCount: 3, sourceUrl: downloadUrl });
+    expect(repo.get(v1.id)).toBeUndefined();
+    expect(count(db, 'dict_terms', v1.id)).toBe(0);
+    expect(repo.list().map((d) => d.title)).toEqual(['JMdict [2026-12-23]']);
+
+    // Two distinct manual zip uploads that only share a generic homepage `index.url` MUST NOT replace each other.
+    const sharedHomepage = 'https://github.com/example-org/yomitan-dictionaries';
+    const zipA = await repo.importZipStream(
+      buildZip({ index: { title: 'Dict Alpha', revision: '1', format: 3, url: sharedHomepage }, terms: [WTY_TERMS.slice(0, 2)] }),
+    );
+    const zipB = await repo.importZipStream(
+      buildZip({ index: { title: 'Dict Beta', revision: '1', format: 3, url: sharedHomepage }, terms: [WTY_TERMS.slice(2, 4)] }),
+    );
+    expect(zipA.sourceUrl).toBe(sharedHomepage);
+    expect(zipB.sourceUrl).toBe(sharedHomepage);
+    expect(repo.list().map((d) => d.title)).toEqual(['JMdict [2026-12-23]', 'Dict Alpha', 'Dict Beta']);
+  });
+
   it('a failed re-import keeps the previous version untouched', async () => {
     const { db, repo } = open();
     const v1 = await repo.importZipStream(buildZip({ terms: [WTY_TERMS] }));

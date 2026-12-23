@@ -10,7 +10,7 @@
  *   verbatim attribution. Commercial dictionaries are never named or linked.
  */
 import { useEffect, useRef, useState, type ChangeEvent } from 'react';
-import { RECOMMENDED_DICT_PRESETS, type DictionaryInfo, type RecommendedDictPreset } from '@kotori/core';
+import { RECOMMENDED_DICT_PRESETS, isPresetInstalled, type DictionaryInfo, type RecommendedDictPreset } from '@kotori/core';
 import { useBackInterceptor } from '../../../app/routes';
 import { Button } from '../../../components/m3/Button';
 import { cx } from '../../../components/m3/cx';
@@ -229,10 +229,14 @@ export function DictionarySection() {
   }
 
   const store = useDictStore.getState();
-  const report = (info: DictionaryInfo | undefined, key: string): void => {
+  const report = (info: DictionaryInfo | undefined, key: string, presetId?: string): void => {
     if (info) showSnackbar(t('settings.dict.imported', { title: info.title }));
     else {
-      const err = useDictStore.getState().importProgress[key]?.error ?? '';
+      const progressMap = useDictStore.getState().importProgress;
+      const err =
+        progressMap[key]?.error ??
+        (presetId !== undefined ? Object.values(progressMap).find((p) => p.presetId === presetId && p.phase === 'failed')?.error : undefined) ??
+        '';
       showSnackbar(t('settings.dict.importFailed', { message: err }), { tone: 'error' });
     }
   };
@@ -267,7 +271,7 @@ export function DictionarySection() {
     if (locks.has(preset.id) || installAllLockRef.current || useDictStore.getState().installingAllPresets) return;
     locks.add(preset.id);
     try {
-      report(await store.importPreset(host, preset.id), preset.id);
+      report(await store.importPreset(host, preset.id), preset.id, preset.id);
     } finally {
       locks.delete(preset.id);
     }
@@ -297,7 +301,8 @@ export function DictionarySection() {
   const progressEntries = Object.entries(progress);
   const activeProgress = progressEntries.filter(([, p]) => p.phase === 'downloading' || p.phase === 'importing');
   const busyIds = new Set(activeProgress.map(([id]) => id));
-  const installedPresetCount = RECOMMENDED_DICT_PRESETS.filter((p) => dictionaries.some((d) => d.id === p.id && d.status === 'ready')).length;
+  const busyPresetIds = new Set(activeProgress.flatMap(([id, p]) => (p.presetId ? [id, p.presetId] : [id])));
+  const installedPresetCount = RECOMMENDED_DICT_PRESETS.filter((p) => isPresetInstalled(dictionaries, p)).length;
   const missingPresetCount = RECOMMENDED_DICT_PRESETS.length - installedPresetCount;
   const installAllLabel = installingAll
     ? t('settings.dict.installingAll')
@@ -420,8 +425,8 @@ export function DictionarySection() {
                 <PresetRow
                   key={p.id}
                   preset={p}
-                  installed={dictionaries.some((d) => d.id === p.id)}
-                  busy={installingAll || busyIds.has(p.id)}
+                  installed={isPresetInstalled(dictionaries, p)}
+                  busy={installingAll || busyPresetIds.has(p.id)}
                   t={t}
                   onInstall={() => void installPreset(p)}
                   onGuide={() => openGuide(p)}

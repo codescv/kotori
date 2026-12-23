@@ -303,12 +303,66 @@ describe('dict.importZip', () => {
     expect(await t.fs.stat(seen[1]!)).toBeUndefined();
     expect(info).toMatchObject({ title: 'JMdict', sourceUrl: seen[0], indexUrl: expect.stringContaining('JMdict_english.json'), attribution: expect.stringContaining('EDRDG') });
     const ev = dictEvents(t.events);
-    expect(ev[0]).toMatchObject({ phase: 'downloading', title: 'JMdict (English)', processedRows: 0 });
+    expect(ev[0]).toMatchObject({ phase: 'downloading', presetId: 'jmdict-en', title: 'JMdict (English)', processedRows: 0 });
+    expect(ev.every((e) => e.presetId === 'jmdict-en')).toBe(true);
     expect(ev.filter((e) => e.phase === 'downloading').every((e) => e.processedRows === 0)).toBe(true);
-    expect(ev.at(-1)?.phase).toBe('ready');
+    expect(ev.at(-1)).toMatchObject({ phase: 'ready', presetId: 'jmdict-en' });
 
     await expect(t.dict.importZip({ presetId: 'nope' })).rejects.toMatchObject({ code: 'invalid-argument' });
     await expect(t.dict.importZip({})).rejects.toMatchObject({ code: 'invalid-argument' });
+  });
+
+  it('blue-green replaces date-stamped preset updates by sourceUrl without colliding on generic homepage index.url', async () => {
+    let nextTitle = 'JMdict [2026-12-09]';
+    let nextRevision = '2026-12-09';
+    const t = await makeHost({
+      downloadToFile: async (_url, path) => {
+        await t.fs.writeFile(
+          path,
+          makeZip({
+            'index.json': index(nextTitle, nextRevision),
+            'term_bank_1.json': JM_TERMS.slice(0, 3),
+          }),
+        );
+      },
+    });
+    const v1 = await t.dict.importZip({ presetId: 'jmdict-en' });
+    await t.dict.update(v1.id, { priority: 4, enabled: false });
+    t.clock.now += 1_000;
+
+    nextTitle = 'JMdict [2026-12-23]';
+    nextRevision = '2026-12-23';
+    const v2 = await t.dict.importZip({ presetId: 'jmdict-en' });
+    expect(v2.id).not.toBe(v1.id);
+    expect(v2).toMatchObject({ title: 'JMdict [2026-12-23]', revision: '2026-12-23', priority: 4, enabled: false });
+    expect((await t.dict.list()).map((d) => d.id)).toEqual([v2.id]);
+    const db = await rawDb(t);
+    expect(await db.get('dictionaries', v1.id)).toBeUndefined();
+    expect(await db.count('dictTerms', dictKeyRange(v1.id))).toBe(0);
+
+    // Distinct local zip uploads sharing only a generic homepage `index.url` never replace each other.
+    const sharedHomepage = 'https://github.com/example-org/yomitan-dictionaries';
+    const zipA = await t.dict.importZip({
+      bytes: makeZip({ 'index.json': index('Dict Alpha', '1', { url: sharedHomepage }), 'term_bank_1.json': JM_TERMS.slice(0, 2) }),
+      fileName: 'alpha.zip',
+    });
+    const zipB = await t.dict.importZip({
+      bytes: makeZip({ 'index.json': index('Dict Beta', '1', { url: sharedHomepage }), 'term_bank_1.json': JM_TERMS.slice(2, 4) }),
+      fileName: 'beta.zip',
+    });
+    expect(zipA.id).not.toBe(zipB.id);
+    expect((await t.dict.list()).map((d) => d.title)).toEqual(['JMdict [2026-12-23]', 'Dict Alpha', 'Dict Beta']);
+  });
+
+  it('threads presetId onto failed preset import progress events', async () => {
+    const t = await makeHost({
+      fetch: (async () => new Response('boom', { status: 500 })) as typeof fetch,
+    });
+    await expect(t.dict.importZip({ presetId: 'jitendex' })).rejects.toMatchObject({ code: 'network' });
+    const ev = dictEvents(t.events);
+    expect(ev.length).toBeGreaterThanOrEqual(2);
+    expect(ev.every((e) => e.presetId === 'jitendex')).toBe(true);
+    expect(ev.at(-1)?.phase).toBe('failed');
   });
 
   it('falls back to fetch for url sources without downloadToFile', async () => {
