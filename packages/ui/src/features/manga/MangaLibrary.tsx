@@ -2,7 +2,7 @@
  * Manga library: cover grid with OCR / raw badges and reading progress.
  * Refreshes on `library-changed` (scope `manga`) host events.
  */
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { MangaVolume } from '@kotori/core';
 import { CompactBrandButton } from '../../components/AssistantAvatar';
 import { Button } from '../../components/m3/Button';
@@ -31,16 +31,40 @@ export function MangaLibrary({ onOpen }: MangaLibraryProps) {
   const volumes = useAsync(() => host.manga.listVolumes(), [host]);
   const [importOpen, setImportOpen] = useState(false);
   const [removing, setRemoving] = useState<MangaVolume | undefined>();
+  const [deletingVolume, setDeletingVolume] = useState(false);
   const [selectedSeries, setSelectedSeries] = useState<string>('__all__');
+  // Synchronous in-flight lock: prevents same-frame double clicks on confirm from firing duplicate removeVolume calls.
+  const deletingVolumeRef = useRef(false);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
   useHostEvent('library-changed', (e) => e.scope === 'manga' && volumes.reload());
 
-  const remove = async (v: MangaVolume): Promise<void> => {
+  const closeRemoveDialog = (): void => {
+    if (deletingVolumeRef.current) return;
     setRemoving(undefined);
+  };
+
+  const remove = async (v: MangaVolume): Promise<void> => {
+    if (deletingVolumeRef.current) return;
+    deletingVolumeRef.current = true;
+    setDeletingVolume(true);
     try {
       await host.manga.removeVolume(v.id);
+      if (!mountedRef.current) return;
+      setRemoving(undefined);
       volumes.reload();
     } catch (e) {
+      if (!mountedRef.current) return;
+      volumes.reload();
       showSnackbar(t('common.error', { message: e instanceof Error ? e.message : String(e) }), { tone: 'error' });
+    } finally {
+      deletingVolumeRef.current = false;
+      if (mountedRef.current) setDeletingVolume(false);
     }
   };
 
@@ -161,9 +185,10 @@ export function MangaLibrary({ onOpen }: MangaLibraryProps) {
                 icon="delete"
                 size="small"
                 label={t('common.delete')}
+                data-testid={`delete-volume-btn-${v.id}`}
                 onClick={(e) => {
                   e.stopPropagation();
-                  setRemoving(v);
+                  if (!deletingVolumeRef.current) setRemoving(v);
                 }}
               />
             </ElevatedCard>
@@ -181,19 +206,30 @@ export function MangaLibrary({ onOpen }: MangaLibraryProps) {
       />
       <Dialog
         open={removing !== undefined}
-        onClose={() => setRemoving(undefined)}
+        onClose={closeRemoveDialog}
         title={removing?.title ?? ''}
         icon="delete"
+        data-testid="delete-volume-dialog"
         actions={
           <>
-            <Button variant="text" onClick={() => setRemoving(undefined)}>
+            <Button variant="text" disabled={deletingVolume} onClick={closeRemoveDialog} data-testid="delete-volume-cancel-btn">
               {t('common.cancel')}
             </Button>
-            <Button onClick={() => removing && void remove(removing)}>{t('common.delete')}</Button>
+            <Button
+              disabled={deletingVolume}
+              aria-busy={deletingVolume || undefined}
+              onClick={() => removing && void remove(removing)}
+              data-testid="delete-volume-confirm-btn"
+            >
+              {deletingVolume ? t('anime.episode.deleting') : t('common.delete')}
+            </Button>
           </>
         }
       >
-        <p>{t('manga.library.removeConfirm')}</p>
+        <div className="k-stack">
+          <p>{t('manga.library.removeConfirm')}</p>
+          {deletingVolume && <LinearProgress />}
+        </div>
       </Dialog>
     </div>
   );

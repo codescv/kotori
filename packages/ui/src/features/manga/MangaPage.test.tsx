@@ -1,10 +1,11 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useRouteStore } from '../../app/routes';
 import { HostProvider } from '../../host/HostContext';
 import { createMockPlatformHost } from '../../host/mock-host';
 import { useBreakdownStore } from '../../stores/breakdown';
 import { useSettingsStore } from '../../stores/settings';
+import { useSnackbarStore } from '../../stores/snackbar';
 import { ImportVolumeDialog } from './ImportVolumeDialog';
 import { MangaPage } from './MangaPage';
 
@@ -27,6 +28,7 @@ beforeEach(() => {
   useBreakdownStore.getState().reset();
   useSettingsStore.getState().reset();
   useRouteStore.getState().reset();
+  useSnackbarStore.getState().reset();
 });
 afterEach(cleanup);
 
@@ -71,6 +73,87 @@ describe('MangaPage', () => {
     const s = useBreakdownStore.getState();
     expect(s.request?.source).toMatchObject({ kind: 'manga', pageIndex: 1, blockIndex: 0 });
     expect(s.request?.sentence).toBe('おはよう、ことり。');
+  });
+
+  it('locks delete-volume confirm dialog synchronously on same-frame double click and unlocks on error for retry', async () => {
+    const host = createMockPlatformHost({ latencyMs: 0 });
+    const realRemove = host.manga.removeVolume.bind(host.manga);
+    let resolveFirst!: () => void;
+    let rejectSecond!: (err: Error) => void;
+    let call = 0;
+    const removeSpy = vi.spyOn(host.manga, 'removeVolume').mockImplementation((id) => {
+      call += 1;
+      if (call === 1) {
+        return new Promise<void>((res) => {
+          resolveFirst = () => {
+            void realRemove(id).then(res);
+          };
+        });
+      }
+      if (call === 2) {
+        return new Promise<void>((_res, rej) => {
+          rejectSecond = rej;
+        });
+      }
+      return realRemove(id);
+    });
+
+    render(
+      <HostProvider host={host}>
+        <MangaPage />
+      </HostProvider>,
+    );
+
+    const deleteBtn1 = await screen.findByTestId('delete-volume-btn-vol-houkago-1');
+    fireEvent.click(deleteBtn1);
+    const dialog = await screen.findByTestId('delete-volume-dialog');
+    const confirmBtn = within(dialog).getByTestId('delete-volume-confirm-btn');
+    const cancelBtn = within(dialog).getByTestId('delete-volume-cancel-btn');
+
+    act(() => {
+      fireEvent.click(confirmBtn);
+      fireEvent.click(confirmBtn);
+    });
+
+    expect(removeSpy).toHaveBeenCalledTimes(1);
+    expect(confirmBtn).toBeDisabled();
+    expect(confirmBtn).toHaveAttribute('aria-busy', 'true');
+    expect(cancelBtn).toBeDisabled();
+
+    // Escape cannot dismiss while deletion is in flight.
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.getByTestId('delete-volume-dialog')).toBeInTheDocument();
+
+    await act(async () => {
+      resolveFirst();
+      await Promise.resolve();
+    });
+
+    await waitFor(() => expect(screen.queryByTestId('delete-volume-dialog')).toBeNull());
+    await waitFor(() => expect(screen.queryByTestId('volume-vol-houkago-1')).toBeNull());
+    expect(removeSpy).toHaveBeenCalledTimes(1);
+    expect(useSnackbarStore.getState().queue).toEqual([]);
+
+    // Error on remaining volume unlocks confirm/cancel for retry.
+    fireEvent.click(await screen.findByTestId('delete-volume-btn-vol-hoshikuzu-raw-1'));
+    const confirm2 = await screen.findByTestId('delete-volume-confirm-btn');
+    act(() => {
+      fireEvent.click(confirm2);
+      fireEvent.click(confirm2);
+    });
+    expect(removeSpy).toHaveBeenCalledTimes(2);
+    expect(confirm2).toBeDisabled();
+
+    await act(async () => {
+      rejectSecond(new Error('SQLITE_BUSY'));
+      await Promise.resolve();
+    });
+    await waitFor(() => expect(confirm2).toBeEnabled());
+    expect(useSnackbarStore.getState().queue.at(-1)?.tone).toBe('error');
+
+    fireEvent.click(confirm2);
+    await waitFor(() => expect(screen.queryByTestId('delete-volume-dialog')).toBeNull());
+    expect(removeSpy).toHaveBeenCalledTimes(3);
   });
 });
 

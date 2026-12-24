@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { assertNoHorizontalOverflow, captureScoutScreenshot, openPresetPage, type ViewportPreset } from './helpers/kotori';
+import { assertNoHorizontalOverflow, assertWithinViewport, captureScoutScreenshot, openPresetPage, type ViewportPreset } from './helpers/kotori';
 
 test.describe('@batch-ai-cache Batch AI Cache', () => {
   test('episode & manga batch cache triggers, global progress bar, cancel, and completion', async ({
@@ -581,6 +581,119 @@ test.describe('@navigation-and-settings Dictionary manager double-click locks', 
       narrow.errors.assertZeroErrors('dict manager double-click sidecar');
     } finally {
       await narrow.context.close();
+    }
+  });
+});
+
+test.describe('@navigation-and-settings @anime-player Feedback & form submit double-click locks', () => {
+  const mockCalls = (page: Page, name: string): Promise<number> =>
+    page.evaluate((n) => (window as unknown as { __kotoriMockCalls?: Map<string, number> }).__kotoriMockCalls?.get(n) ?? 0, name);
+
+  test('AgentFeedbackSection, AiProviderForm, and EditSeriesDialog lock synchronously on rapid double-click', async ({
+    browser,
+    baseURL,
+  }) => {
+    const { context, page, errors } = await openPresetPage(browser, 'desktop', '/?tab=settings&latency=500', baseURL);
+    try {
+      // 1. AgentFeedbackSection: rapid double-click on send triggers openExternal exactly once.
+      await page.getByTestId('open-agent-feedback-btn').click();
+      const feedbackDialog = page.getByTestId('agent-feedback-dialog');
+      await expect(feedbackDialog).toBeVisible();
+      await page.getByTestId('agent-feedback-email-input').fill('feedback@example.com');
+      await page.getByTestId('agent-feedback-summary-input').fill('Rapid double click guard');
+      const sendBtn = page.getByTestId('send-agent-feedback-btn');
+      const cancelFeedbackBtn = page.getByTestId('cancel-agent-feedback-btn');
+      await expect(sendBtn).toBeEnabled();
+      await sendBtn.evaluate((el) => {
+        (el as HTMLButtonElement).click();
+        (el as HTMLButtonElement).click();
+      });
+      await expect(sendBtn).toBeDisabled();
+      await expect(sendBtn).toHaveAttribute('aria-busy', 'true');
+      await expect(cancelFeedbackBtn).toBeDisabled();
+      await expect(feedbackDialog).toHaveCount(0, { timeout: 10_000 });
+      expect(await mockCalls(page, 'files.openExternal')).toBe(1);
+      await expect(page.locator('.k-snackbar--error')).toHaveCount(0);
+
+      // 2. AiProviderForm: rapid double-click on Save triggers settings.update exactly once.
+      const beforeUpdates = await mockCalls(page, 'settings.update');
+      const apiKeyInput = page.getByTestId('gemini-fields').locator('input').first();
+      await apiKeyInput.fill('AIza-double-submit-guard');
+      const aiSaveBtn = page.getByTestId('ai-save-btn');
+      await expect(aiSaveBtn).toBeEnabled();
+      await aiSaveBtn.evaluate((el) => {
+        (el as HTMLButtonElement).click();
+        (el as HTMLButtonElement).click();
+      });
+      await expect(aiSaveBtn).toBeDisabled();
+      await expect(aiSaveBtn).toHaveAttribute('aria-busy', 'true');
+      await expect(aiSaveBtn).not.toHaveAttribute('aria-busy', 'true', { timeout: 10_000 });
+      await expect(aiSaveBtn).toBeDisabled();
+      expect((await mockCalls(page, 'settings.update')) - beforeUpdates).toBe(1);
+      await expect(page.locator('.k-snackbar--error')).toHaveCount(0);
+
+      // 3. EditSeriesDialog: rapid double-click on Save triggers anime.updateSeries exactly once.
+      await page.locator('nav .k-nav-item').nth(0).click();
+      await page.getByTestId('series-series-kotori').click();
+      await page.getByTestId('edit-series-btn').click();
+      const editDialog = page.getByTestId('edit-series-dialog');
+      await expect(editDialog).toBeVisible();
+      await page.getByTestId('edit-series-title-input').fill('ことりの約束（双击防重）');
+      const editSaveBtn = page.getByTestId('edit-series-save-btn');
+      const editCancelBtn = page.getByTestId('edit-series-cancel-btn');
+      await expect(editSaveBtn).toBeEnabled();
+      await editSaveBtn.evaluate((el) => {
+        (el as HTMLButtonElement).click();
+        (el as HTMLButtonElement).click();
+      });
+      await expect(editSaveBtn).toBeDisabled();
+      await expect(editSaveBtn).toHaveAttribute('aria-busy', 'true');
+      await expect(editCancelBtn).toBeDisabled();
+      await expect(editDialog).toHaveCount(0, { timeout: 10_000 });
+      expect(await mockCalls(page, 'anime.updateSeries')).toBe(1);
+      await expect(page.getByRole('heading', { name: 'ことりの約束（双击防重）' })).toBeVisible();
+      await expect(page.locator('.k-snackbar--error')).toHaveCount(0);
+
+      for (const scheme of ['dark', 'light'] as const) {
+        await page.emulateMedia({ colorScheme: scheme });
+        await assertNoHorizontalOverflow(page, `feedback & forms double-submit ${scheme}`);
+      }
+      errors.assertZeroErrors('feedback & forms double-submit desktop');
+    } finally {
+      await context.close();
+    }
+
+    // Narrow sidecar + mobile: feedback dialog and edit series dialog fit cleanly in light & dark themes.
+    for (const preset of ['sidecar', 'mobile'] as const) {
+      const narrow = await openPresetPage(browser, preset, '/?tab=settings&latency=0', baseURL);
+      try {
+        await narrow.page.getByTestId('open-agent-feedback-btn').click();
+        const fb = narrow.page.getByTestId('agent-feedback-dialog');
+        await expect(fb).toBeVisible();
+        for (const scheme of ['dark', 'light'] as const) {
+          await narrow.page.emulateMedia({ colorScheme: scheme });
+          await assertNoHorizontalOverflow(narrow.page, `agent-feedback-dialog ${preset} ${scheme}`);
+          await assertWithinViewport(fb, narrow.page, `agent-feedback-dialog ${preset} ${scheme}`);
+        }
+        await narrow.page.getByTestId('cancel-agent-feedback-btn').click();
+        await expect(fb).toHaveCount(0);
+
+        await narrow.page.locator('nav .k-nav-item').nth(0).click();
+        await narrow.page.getByTestId('series-series-kotori').click();
+        await narrow.page.getByTestId('edit-series-btn').click();
+        const ed = narrow.page.getByTestId('edit-series-dialog');
+        await expect(ed).toBeVisible();
+        for (const scheme of ['dark', 'light'] as const) {
+          await narrow.page.emulateMedia({ colorScheme: scheme });
+          await assertNoHorizontalOverflow(narrow.page, `edit-series-dialog ${preset} ${scheme}`);
+          await assertWithinViewport(ed, narrow.page, `edit-series-dialog ${preset} ${scheme}`);
+        }
+        await narrow.page.getByTestId('edit-series-cancel-btn').click();
+        await expect(ed).toHaveCount(0);
+        narrow.errors.assertZeroErrors(`feedback & forms dialogs ${preset}`);
+      } finally {
+        await narrow.context.close();
+      }
     }
   });
 });

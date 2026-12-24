@@ -36,6 +36,8 @@ export function EditSeriesDialog({ open, series, onClose }: EditSeriesDialogProp
   const searchIme = useImeCompositionGuard();
   const mountedRef = useRef(true);
   const searchSeqRef = useRef(0);
+  // Synchronous ownership-checked lock: prevents same-frame double clicks and isolates stale saves across series/open changes.
+  const savingOpRef = useRef<object | null>(null);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -45,6 +47,11 @@ export function EditSeriesDialog({ open, series, onClose }: EditSeriesDialogProp
   }, []);
 
   const isCurrentSearch = (seq: number): boolean => mountedRef.current && seq === searchSeqRef.current;
+
+  useEffect(() => {
+    savingOpRef.current = null;
+    setSaving(false);
+  }, [open, series.id]);
 
   useEffect(() => {
     if (!open) {
@@ -102,11 +109,20 @@ export function EditSeriesDialog({ open, series, onClose }: EditSeriesDialogProp
     setEditCoverUrl('');
   };
 
+  const close = (): void => {
+    if (savingOpRef.current) return;
+    onClose();
+  };
+
   const handleSave = async (): Promise<void> => {
+    if (savingOpRef.current) return;
+    const nextTitle = editTitle.trim();
+    if (!nextTitle) return;
+    const op = {};
+    savingOpRef.current = op;
     setSaving(true);
     setError(undefined);
     try {
-      const nextTitle = editTitle.trim();
       const trimmedCover = editCoverUrl.trim();
       const coverPatch: Pick<AnimeSeriesUpdatePatch, 'coverUrl'> =
         trimmedCover === ''
@@ -118,35 +134,48 @@ export function EditSeriesDialog({ open, series, onClose }: EditSeriesDialogProp
             : {};
 
       const patch: AnimeSeriesUpdatePatch = {
-        ...(nextTitle ? { title: nextTitle } : {}),
+        title: nextTitle,
         ...(draftAnilistId !== undefined ? { anilistId: draftAnilistId } : {}),
         ...coverPatch,
       };
       await host.anime.updateSeries(series.id, patch);
       await useAnimeStore.getState().invalidate(host);
+      if (!mountedRef.current || savingOpRef.current !== op) return;
       showSnackbar(t('anime.edit.updated'));
       onClose();
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      if (mountedRef.current && savingOpRef.current === op) {
+        setError(e instanceof Error ? e.message : String(e));
+      }
     } finally {
-      setSaving(false);
+      if (savingOpRef.current === op) {
+        savingOpRef.current = null;
+        if (mountedRef.current) {
+          setSaving(false);
+        }
+      }
     }
   };
 
   return (
     <Dialog
       open={open}
-      onClose={onClose}
+      onClose={close}
       title={t('anime.edit.title')}
       icon="edit"
       wide
       data-testid="edit-series-dialog"
       actions={
         <>
-          <Button variant="text" onClick={onClose}>
+          <Button variant="text" disabled={saving} onClick={close} data-testid="edit-series-cancel-btn">
             {t('common.cancel')}
           </Button>
-          <Button disabled={!editTitle.trim() || saving} onClick={() => void handleSave()} data-testid="edit-series-save-btn">
+          <Button
+            disabled={!editTitle.trim() || saving}
+            aria-busy={saving || undefined}
+            onClick={() => void handleSave()}
+            data-testid="edit-series-save-btn"
+          >
             {t('common.save')}
           </Button>
         </>

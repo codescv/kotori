@@ -226,6 +226,122 @@ describe('AiProviderForm — Gemini API key', () => {
       await Promise.resolve();
     });
   });
+
+  it('locks Save and Test Connection synchronously on same-frame double clicks and unlocks on error for retry', async () => {
+    const host = await setup();
+    let resolveTest!: (r: AiConnectionTestResult) => void;
+    const testSpy = vi.spyOn(host.settings, 'testAi').mockImplementation(
+      () =>
+        new Promise<AiConnectionTestResult>((res) => {
+          resolveTest = res;
+        }),
+    );
+
+    let resolveSave!: () => void;
+    let rejectSave!: (err: Error) => void;
+    let resolveMidEditSave!: () => void;
+    let saveCall = 0;
+    const realUpdate = host.settings.update.bind(host.settings);
+    const updateSpy = vi.spyOn(host.settings, 'update').mockImplementation((patch) => {
+      saveCall += 1;
+      if (saveCall === 1) {
+        return new Promise((res) => {
+          resolveSave = () => {
+            void realUpdate(patch).then(res);
+          };
+        });
+      }
+      if (saveCall === 2) {
+        return new Promise((_res, rej) => {
+          rejectSave = rej;
+        });
+      }
+      if (saveCall === 3) {
+        return new Promise((res) => {
+          resolveMidEditSave = () => {
+            void realUpdate(patch).then(res);
+          };
+        });
+      }
+      return realUpdate(patch);
+    });
+
+    type('API Key', 'AIza-lock-test');
+
+    // Same-frame double click on Test Connection issues only one testAi call.
+    const testBtn = screen.getByRole('button', { name: '测试连接' });
+    act(() => {
+      fireEvent.click(testBtn);
+      fireEvent.click(testBtn);
+    });
+    expect(testSpy).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('button', { name: /测试中/ })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /测试中/ })).toHaveAttribute('aria-busy', 'true');
+    await act(async () => {
+      resolveTest({ ok: true, model: 'gemini-3.5-flash-lite', latencyMs: 80, message: 'OK' });
+      await Promise.resolve();
+    });
+    await waitFor(() => expect(screen.getByTestId('ai-test-result')).toHaveTextContent('连接成功'));
+
+    // Same-frame double click on Save issues only one settings.update call.
+    const saveBtn = screen.getByTestId('ai-save-btn');
+    const resetBtn = screen.getByRole('button', { name: '还原' });
+    expect(saveBtn).toBeEnabled();
+    act(() => {
+      fireEvent.click(saveBtn);
+      fireEvent.click(saveBtn);
+    });
+    expect(updateSpy).toHaveBeenCalledTimes(1);
+    expect(saveBtn).toBeDisabled();
+    expect(saveBtn).toHaveAttribute('aria-busy', 'true');
+    expect(resetBtn).toBeDisabled();
+
+    await act(async () => {
+      resolveSave();
+      await Promise.resolve();
+    });
+    await waitFor(() => expect(saveBtn).not.toHaveAttribute('aria-busy'));
+    expect(saveBtn).toBeDisabled(); // clean after save
+    expect((await host.settings.get()).ai.provider).toMatchObject({ apiKey: 'AIza-lock-test' });
+    expect(screen.getByLabelText('API Key')).toHaveValue('AIza-lock-test');
+    expect(useSnackbarStore.getState().queue).toHaveLength(1);
+    expect(useSnackbarStore.getState().queue[0]?.tone).toBe('info');
+
+    // Failure unlocks Save so the user can retry without re-editing.
+    type('API Key', 'AIza-retry-test');
+    expect(saveBtn).toBeEnabled();
+    act(() => {
+      fireEvent.click(saveBtn);
+      fireEvent.click(saveBtn);
+    });
+    expect(updateSpy).toHaveBeenCalledTimes(2);
+    expect(saveBtn).toBeDisabled();
+
+    await act(async () => {
+      rejectSave(new Error('disk full'));
+      await Promise.resolve();
+    });
+    await waitFor(() => expect(saveBtn).toBeEnabled());
+    expect(useSnackbarStore.getState().queue.at(-1)?.tone).toBe('error');
+
+    // Editing while a save is in flight preserves the newer draft and keeps Save enabled once the older save completes.
+    fireEvent.click(saveBtn);
+    expect(updateSpy).toHaveBeenCalledTimes(3);
+    expect(saveBtn).toBeDisabled();
+    type('API Key', 'AIza-edited-mid-save');
+    await act(async () => {
+      resolveMidEditSave();
+      await Promise.resolve();
+    });
+    await waitFor(() => expect(saveBtn).toBeEnabled());
+    expect(screen.getByLabelText('API Key')).toHaveValue('AIza-edited-mid-save');
+
+    // Final save commits the mid-save edit cleanly.
+    fireEvent.click(saveBtn);
+    await waitFor(() => expect(updateSpy).toHaveBeenCalledTimes(4));
+    await waitFor(() => expect(saveBtn).toBeDisabled());
+    expect((await host.settings.get()).ai.provider).toMatchObject({ apiKey: 'AIza-edited-mid-save' });
+  });
 });
 
 describe('AiProviderForm — Vertex AI', () => {

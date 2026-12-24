@@ -6,7 +6,7 @@
  * The dialog collects 标题 (title), 问题描述 (issue description) and an optional
  * image (增加图片); on Android the image is attached natively via `ACTION_SEND`.
  */
-import { useRef, useState, type ChangeEvent } from 'react';
+import { useEffect, useRef, useState, type ChangeEvent } from 'react';
 import { Button } from '../../components/m3/Button';
 import { Dialog } from '../../components/m3/Dialog';
 import { IconButton } from '../../components/m3/IconButton';
@@ -48,8 +48,20 @@ export function AgentFeedbackSection() {
   // the user starts writing feedback instead of landing in the configured email box.
   const [focusSummaryOnOpen, setFocusSummaryOnOpen] = useState(false);
   const imageInputRef = useRef<HTMLInputElement>(null);
+  // Synchronous in-flight locks: React state alone only disables the button after re-render.
+  const sendingRef = useRef(false);
+  const readingImageRef = useRef(false);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const pickImage = (): void => {
+    if (sendingRef.current || readingImageRef.current) return;
     imageInputRef.current?.click();
   };
 
@@ -58,7 +70,7 @@ export function AgentFeedbackSection() {
     const file = input.files?.[0];
     // Reset so picking the same file again still fires `change`.
     input.value = '';
-    if (!file) return;
+    if (!file || sendingRef.current || readingImageRef.current) return;
     if (file.type && !file.type.startsWith('image/')) {
       showSnackbar(t('settings.feedback.imageInvalid'), { tone: 'error' });
       return;
@@ -67,20 +79,27 @@ export function AgentFeedbackSection() {
       showSnackbar(t('settings.feedback.imageTooLarge'), { tone: 'error' });
       return;
     }
+    readingImageRef.current = true;
     setReadingImage(true);
     try {
       const picked = await readAgentFeedbackAttachment(file);
+      if (!mountedRef.current) return;
       setAttachment(picked);
       setSummaryError(undefined);
     } catch (e) {
+      if (!mountedRef.current) return;
       showSnackbar(e instanceof Error ? e.message : String(e), { tone: 'error' });
     } finally {
-      setReadingImage(false);
+      readingImageRef.current = false;
+      if (mountedRef.current) setReadingImage(false);
     }
   };
 
   const openDialog = (): void => {
+    if (sendingRef.current) return;
     const current = readAgentFeedbackEmail();
+    sendingRef.current = false;
+    setSending(false);
     setSavedEmail(current);
     setEmail(current);
     setEmailError(undefined);
@@ -90,12 +109,14 @@ export function AgentFeedbackSection() {
   };
 
   const closeDialog = (): void => {
+    if (sendingRef.current) return;
     setOpen(false);
     setEmailError(undefined);
     setSummaryError(undefined);
   };
 
   const handleSaveEmail = (): void => {
+    if (sendingRef.current) return;
     const trimmed = email.trim();
     if (trimmed === '') {
       writeAgentFeedbackEmail('');
@@ -117,6 +138,7 @@ export function AgentFeedbackSection() {
   };
 
   const handleSend = async (): Promise<void> => {
+    if (sendingRef.current || readingImageRef.current) return;
     const trimmedEmail = email.trim();
     if (!isValidFeedbackEmail(trimmedEmail)) {
       setEmailError(t('settings.feedback.emailInvalid'));
@@ -126,33 +148,35 @@ export function AgentFeedbackSection() {
       setSummaryError(t('settings.feedback.summaryRequired'));
       return;
     }
-    const persisted = writeAgentFeedbackEmail(trimmedEmail);
-    setSavedEmail(persisted);
-    setEmail(persisted);
-    setEmailError(undefined);
-    setSummaryError(undefined);
-
-    const baseFeedback = buildAgentFeedbackEmail(
-      {
-        email: persisted,
-        summary,
-        details,
-        version: host.info.version,
-        platform: host.info.platform,
-        os: host.info.os,
-      },
-      attachment,
-    );
-    const webLogText = includeLogs ? exportRecentWebLogs() : undefined;
-    const feedback = {
-      ...baseFeedback,
-      includeLogs,
-      ...(webLogText ? { webLogText } : {}),
-    };
-
+    sendingRef.current = true;
     setSending(true);
     try {
+      const persisted = writeAgentFeedbackEmail(trimmedEmail);
+      setSavedEmail(persisted);
+      setEmail(persisted);
+      setEmailError(undefined);
+      setSummaryError(undefined);
+
+      const baseFeedback = buildAgentFeedbackEmail(
+        {
+          email: persisted,
+          summary,
+          details,
+          version: host.info.version,
+          platform: host.info.platform,
+          os: host.info.os,
+        },
+        attachment,
+      );
+      const webLogText = includeLogs ? exportRecentWebLogs() : undefined;
+      const feedback = {
+        ...baseFeedback,
+        includeLogs,
+        ...(webLogText ? { webLogText } : {}),
+      };
+
       const result = await launchAgentFeedbackMailto(host, feedback.mailtoUrl, feedback);
+      if (!mountedRef.current) return;
       if (result?.mode === 'share' && result?.copiedRecipient) {
         showSnackbar(t('settings.feedback.iosShareCopied'), { tone: 'info' });
       } else {
@@ -164,9 +188,14 @@ export function AgentFeedbackSection() {
       setIncludeLogs(true);
       setOpen(false);
     } catch (e) {
-      showSnackbar(e instanceof Error ? e.message : String(e), { tone: 'error' });
+      if (mountedRef.current) {
+        showSnackbar(e instanceof Error ? e.message : String(e), { tone: 'error' });
+      }
     } finally {
-      setSending(false);
+      sendingRef.current = false;
+      if (mountedRef.current) {
+        setSending(false);
+      }
     }
   };
 
@@ -188,6 +217,7 @@ export function AgentFeedbackSection() {
           <Button
             variant="tonal"
             icon="send"
+            disabled={sending}
             onClick={openDialog}
             data-testid="open-agent-feedback-btn"
           >
@@ -205,11 +235,12 @@ export function AgentFeedbackSection() {
         data-testid="agent-feedback-dialog"
         actions={
           <>
-            <Button variant="text" onClick={closeDialog}>
+            <Button variant="text" disabled={sending} onClick={closeDialog} data-testid="cancel-agent-feedback-btn">
               {t('common.cancel')}
             </Button>
             <Button
               variant="tonal"
+              disabled={sending}
               onClick={handleSaveEmail}
               data-testid="save-agent-feedback-email-btn"
             >
@@ -219,6 +250,7 @@ export function AgentFeedbackSection() {
               variant="filled"
               icon="send"
               disabled={sending || readingImage}
+              aria-busy={sending || undefined}
               onClick={() => void handleSend()}
               data-testid="send-agent-feedback-btn"
             >
@@ -280,7 +312,7 @@ export function AgentFeedbackSection() {
             <Button
               variant="outlined"
               icon={attachment ? 'refresh' : 'add'}
-              disabled={readingImage}
+              disabled={sending || readingImage}
               onClick={pickImage}
               data-testid="agent-feedback-add-image-btn"
             >
@@ -294,6 +326,7 @@ export function AgentFeedbackSection() {
                 <IconButton
                   icon="close"
                   size="small"
+                  disabled={sending}
                   label={t('settings.feedback.removeImage')}
                   onClick={() => setAttachment(undefined)}
                   data-testid="agent-feedback-remove-image-btn"
@@ -306,6 +339,7 @@ export function AgentFeedbackSection() {
         <Switch
           checked={includeLogs}
           onChange={setIncludeLogs}
+          disabled={sending}
           label={t('settings.feedback.includeLogsLabel')}
           supportingText={t('settings.feedback.includeLogsHelp')}
           data-testid="agent-feedback-include-logs"

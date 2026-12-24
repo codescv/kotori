@@ -700,7 +700,7 @@
   padding: 6px 0;
 }
 .k-edit-series__search-row { display: flex; align-items: center; gap: 8px; }
-.k-edit-series__search-field { flex: 1; }
+.k-edit-series__search-field { flex: 1; min-width: 0; }
 
 /* SideSheet transcript / breakdown tabs: a flow-layout <TabPager> (the sheet body keeps
    scrolling); dragging shows both pages side by side, clipped by the pager itself so the

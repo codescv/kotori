@@ -470,4 +470,95 @@ test.describe('@manga-reader @anime-player Library import dialogs', () => {
       }
     }
   });
+
+  test('manga volume & anime episode delete confirm dialogs lock synchronously on rapid double-click with zero not-found error toast', async ({
+    browser,
+    baseURL,
+  }) => {
+    const { context, page, errors } = await openPresetPage(browser, 'desktop', '/?tab=manga&latency=500', baseURL);
+    try {
+      // 1. Manga volume delete: same-frame double click on confirm calls manga.removeVolume once & shows zero error snackbar.
+      await expect(page.getByTestId('volume-vol-houkago-1')).toBeVisible();
+      await page.getByTestId('delete-volume-btn-vol-houkago-1').click();
+      const volDialog = page.getByTestId('delete-volume-dialog');
+      await expect(volDialog).toBeVisible();
+      const volConfirm = page.getByTestId('delete-volume-confirm-btn');
+      const volCancel = page.getByTestId('delete-volume-cancel-btn');
+      await expect(volConfirm).toBeEnabled();
+      await volConfirm.evaluate((el) => {
+        (el as HTMLButtonElement).click();
+        (el as HTMLButtonElement).click();
+      });
+      await expect(volConfirm).toBeDisabled();
+      await expect(volConfirm).toHaveAttribute('aria-busy', 'true');
+      await expect(volCancel).toBeDisabled();
+      await expect(volDialog).toHaveCount(0, { timeout: 10_000 });
+      await expect(page.getByTestId('volume-vol-houkago-1')).toHaveCount(0);
+      expect(await mockCalls(page, 'manga.removeVolume')).toBe(1);
+      await expect(page.locator('.k-snackbar--error')).toHaveCount(0);
+
+      // 2. Anime episode delete: same-frame double click on confirm calls anime.removeEpisode once & shows zero error snackbar.
+      await page.locator('nav .k-nav-item').nth(0).click();
+      await page.getByTestId('series-series-kotori').click();
+      await expect(page.getByTestId('delete-episode-btn-series-kotori-ep1')).toBeVisible();
+      await page.getByTestId('delete-episode-btn-series-kotori-ep1').click();
+      const epDialog = page.getByTestId('delete-episode-dialog');
+      await expect(epDialog).toBeVisible();
+      const epConfirm = page.getByTestId('delete-episode-confirm-btn');
+      const epCancel = page.getByTestId('delete-episode-cancel-btn');
+      await expect(epConfirm).toBeEnabled();
+      await epConfirm.evaluate((el) => {
+        (el as HTMLButtonElement).click();
+        (el as HTMLButtonElement).click();
+      });
+      await expect(epConfirm).toBeDisabled();
+      await expect(epConfirm).toHaveAttribute('aria-busy', 'true');
+      await expect(epCancel).toBeDisabled();
+      await expect(epDialog).toHaveCount(0, { timeout: 10_000 });
+      await expect(page.getByTestId('delete-episode-btn-series-kotori-ep1')).toHaveCount(0);
+      expect(await mockCalls(page, 'anime.removeEpisode')).toBe(1);
+      await expect(page.locator('.k-snackbar--error')).toHaveCount(0);
+
+      for (const scheme of ['dark', 'light'] as const) {
+        await page.emulateMedia({ colorScheme: scheme });
+        await assertNoHorizontalOverflow(page, `delete confirm double-click ${scheme}`);
+      }
+      errors.assertZeroErrors('delete confirm double-click desktop');
+    } finally {
+      await context.close();
+    }
+
+    // Narrow sidecar + mobile: delete confirm dialogs fit cleanly in both light & dark themes.
+    for (const preset of ['sidecar', 'mobile'] as const) {
+      const narrow = await openPresetPage(browser, preset, '/?tab=manga&latency=0', baseURL);
+      try {
+        await narrow.page.getByTestId('delete-volume-btn-vol-houkago-1').click();
+        const vd = narrow.page.getByTestId('delete-volume-dialog');
+        await expect(vd).toBeVisible();
+        for (const scheme of ['dark', 'light'] as const) {
+          await narrow.page.emulateMedia({ colorScheme: scheme });
+          await assertNoHorizontalOverflow(narrow.page, `delete-volume-dialog ${preset} ${scheme}`);
+          await assertWithinViewport(vd, narrow.page, `delete-volume-dialog ${preset} ${scheme}`);
+        }
+        await narrow.page.getByTestId('delete-volume-cancel-btn').click();
+        await expect(vd).toHaveCount(0);
+
+        await narrow.page.locator('nav .k-nav-item').nth(0).click();
+        await narrow.page.getByTestId('series-series-kotori').click();
+        await narrow.page.getByTestId('delete-episode-btn-series-kotori-ep1').click();
+        const ed = narrow.page.getByTestId('delete-episode-dialog');
+        await expect(ed).toBeVisible();
+        for (const scheme of ['dark', 'light'] as const) {
+          await narrow.page.emulateMedia({ colorScheme: scheme });
+          await assertNoHorizontalOverflow(narrow.page, `delete-episode-dialog ${preset} ${scheme}`);
+          await assertWithinViewport(ed, narrow.page, `delete-episode-dialog ${preset} ${scheme}`);
+        }
+        await narrow.page.getByTestId('delete-episode-cancel-btn').click();
+        await expect(ed).toHaveCount(0);
+        narrow.errors.assertZeroErrors(`delete confirm dialogs ${preset}`);
+      } finally {
+        await narrow.context.close();
+      }
+    }
+  });
 });

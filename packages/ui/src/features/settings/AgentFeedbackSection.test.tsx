@@ -147,4 +147,87 @@ describe('AgentFeedbackSection focus', () => {
     await waitFor(() => expect(openExternalSpy).toHaveBeenCalledTimes(1));
     expect(sendFeedbackEmail).toHaveBeenCalledTimes(1);
   });
+
+  it('locks synchronously on rapid double-click (mailto & error retry) so feedback is only launched once', async () => {
+    writeAgentFeedbackEmail('agent@example.com');
+    const { host } = renderWithHost(<AgentFeedbackSection />);
+
+    let resolveOpen!: () => void;
+    let rejectSecond!: (err: Error) => void;
+    let openCount = 0;
+    const openExternalSpy = vi.spyOn(host.files, 'openExternal').mockImplementation(() => {
+      openCount += 1;
+      if (openCount === 1) {
+        return new Promise<void>((res) => {
+          resolveOpen = res;
+        });
+      }
+      if (openCount === 2) {
+        return new Promise<void>((_res, rej) => {
+          rejectSecond = rej;
+        });
+      }
+      return Promise.resolve();
+    });
+
+    const dialog = openDialog();
+    fireEvent.change(within(dialog).getByTestId('agent-feedback-summary-input'), {
+      target: { value: '双击防重验证' },
+    });
+
+    const sendBtn = within(dialog).getByTestId('send-agent-feedback-btn');
+    const cancelBtn = within(dialog).getByTestId('cancel-agent-feedback-btn');
+    const saveEmailBtn = within(dialog).getByTestId('save-agent-feedback-email-btn');
+
+    act(() => {
+      fireEvent.click(sendBtn);
+      fireEvent.click(sendBtn);
+    });
+
+    expect(openExternalSpy).toHaveBeenCalledTimes(1);
+    expect(sendBtn).toBeDisabled();
+    expect(sendBtn).toHaveAttribute('aria-busy', 'true');
+    expect(cancelBtn).toBeDisabled();
+    expect(saveEmailBtn).toBeDisabled();
+
+    // Escape must not close the dialog while sending is in flight.
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.getByTestId('agent-feedback-dialog')).toBeInTheDocument();
+
+    await act(async () => {
+      resolveOpen();
+      await Promise.resolve();
+    });
+    await waitFor(() => expect(screen.queryByTestId('agent-feedback-dialog')).toBeNull());
+    expect(openExternalSpy).toHaveBeenCalledTimes(1);
+    expect(useSnackbarStore.getState().queue).toHaveLength(1);
+    expect(useSnackbarStore.getState().queue[0]?.tone).toBe('info');
+
+    // Reopen and verify failure unlocks the form cleanly for retry.
+    const dialog2 = openDialog();
+    const sendBtn2 = within(dialog2).getByTestId('send-agent-feedback-btn');
+    expect(sendBtn2).toBeEnabled();
+    fireEvent.change(within(dialog2).getByTestId('agent-feedback-summary-input'), {
+      target: { value: '失败后重试' },
+    });
+    act(() => {
+      fireEvent.click(sendBtn2);
+      fireEvent.click(sendBtn2);
+    });
+    expect(openExternalSpy).toHaveBeenCalledTimes(2);
+    expect(sendBtn2).toBeDisabled();
+
+    await act(async () => {
+      rejectSecond(new Error('Mail app unavailable'));
+      await Promise.resolve();
+    });
+    await waitFor(() => expect(sendBtn2).toBeEnabled());
+    expect(screen.getByTestId('agent-feedback-dialog')).toBeInTheDocument();
+    expect(useSnackbarStore.getState().queue.at(-1)?.tone).toBe('error');
+
+    // Retry succeeds and closes dialog.
+    fireEvent.click(sendBtn2);
+    await waitFor(() => expect(openExternalSpy).toHaveBeenCalledTimes(3));
+    await waitFor(() => expect(screen.queryByTestId('agent-feedback-dialog')).toBeNull());
+  });
 });

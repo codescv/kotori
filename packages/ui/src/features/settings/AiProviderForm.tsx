@@ -231,11 +231,16 @@ export function AiProviderForm() {
   const [result, setResult] = useState<AiConnectionTestResult | undefined>();
   const testSeqRef = useRef(0);
   const testedCandidateJsonRef = useRef<string | null>(null);
+  // Synchronous in-flight locks: prevent same-frame double clicks from issuing concurrent save / test calls.
+  const savingRef = useRef(false);
+  const testingRef = useRef(false);
+  const editSeqRef = useRef(0);
   const mountedRef = useRef(true);
 
   const invalidateTest = useCallback((): void => {
     testSeqRef.current += 1;
     testedCandidateJsonRef.current = null;
+    testingRef.current = false;
     setTesting(false);
     setResult(undefined);
   }, []);
@@ -270,21 +275,25 @@ export function AiProviderForm() {
   };
 
   const edit = (patch: Partial<AiDraft>): void => {
+    editSeqRef.current += 1;
     setDraft((d) => ({ ...d, ...patch }));
     setDirty(true);
     invalidateTest();
   };
   const editGemini = (patch: Partial<AiDraft['gemini']>): void => {
+    editSeqRef.current += 1;
     setDraft((d) => ({ ...d, gemini: { ...d.gemini, ...patch } }));
     setDirty(true);
     invalidateTest();
   };
   const editVertex = (patch: Partial<AiDraft['vertex']>): void => {
+    editSeqRef.current += 1;
     setDraft((d) => ({ ...d, vertex: { ...d.vertex, ...patch } }));
     setDirty(true);
     invalidateTest();
   };
   const editExplainModel = (explainModel: string): void => {
+    editSeqRef.current += 1;
     setDraft((d) => {
       const syncVision = d.visionModel === d.explainModel || d.visionModel.trim() === '';
       return {
@@ -298,41 +307,52 @@ export function AiProviderForm() {
   };
 
   const test = async (): Promise<void> => {
+    if (testingRef.current) return;
     setAttempted(true);
     if (!valid) return;
+    testingRef.current = true;
     const seq = ++testSeqRef.current;
-    const candidate = aiSettingsFromDraft(draft);
-    testedCandidateJsonRef.current = JSON.stringify(candidate);
     setTesting(true);
     setResult(undefined);
     try {
+      const candidate = aiSettingsFromDraft(draft);
+      testedCandidateJsonRef.current = JSON.stringify(candidate);
       const res = await host.settings.testAi(candidate);
       if (!mountedRef.current || seq !== testSeqRef.current) return;
       setResult(res);
     } catch (e) {
       if (!mountedRef.current || seq !== testSeqRef.current) return;
-      setResult({ ok: false, model: candidate.explainModel, latencyMs: 0, message: e instanceof Error ? e.message : String(e) });
+      setResult({ ok: false, model: draft.explainModel.trim(), latencyMs: 0, message: e instanceof Error ? e.message : String(e) });
     } finally {
-      if (mountedRef.current && seq === testSeqRef.current) {
-        setTesting(false);
+      if (seq === testSeqRef.current) {
+        testingRef.current = false;
+        if (mountedRef.current) setTesting(false);
       }
     }
   };
 
   const save = async (): Promise<void> => {
+    if (savingRef.current || !dirty) return;
     setAttempted(true);
     if (!valid) return;
+    savingRef.current = true;
+    const saveSeq = editSeqRef.current;
     setSaving(true);
     try {
       const next = aiSettingsFromDraft(draft);
       await update(host, { ai: next });
-      setDirty(false);
-      setAttempted(false);
+      if (!mountedRef.current) return;
+      if (editSeqRef.current === saveSeq) {
+        setDirty(false);
+        setAttempted(false);
+      }
       showSnackbar(t('settings.saved'));
     } catch (e) {
+      if (!mountedRef.current) return;
       showSnackbar(t('common.error', { message: e instanceof Error ? e.message : String(e) }), { tone: 'error' });
     } finally {
-      setSaving(false);
+      savingRef.current = false;
+      if (mountedRef.current) setSaving(false);
     }
   };
 
@@ -480,7 +500,10 @@ export function AiProviderForm() {
         {dirty && (
           <Button
             variant="text"
+            disabled={saving}
             onClick={() => {
+              if (savingRef.current) return;
+              editSeqRef.current += 1;
               setDraft(draftFromSettings(ai));
               setDirty(false);
               setAttempted(false);
@@ -490,7 +513,7 @@ export function AiProviderForm() {
             {t('settings.ai.reset')}
           </Button>
         )}
-        <Button variant="outlined" {...(testing ? {} : { icon: 'sparkle' as const })} disabled={testing} onClick={() => void test()}>
+        <Button variant="outlined" {...(testing ? {} : { icon: 'sparkle' as const })} disabled={testing} aria-busy={testing || undefined} onClick={() => void test()}>
           {testing ? (
             <span className="k-row">
               <CircularProgress size={18} /> {t('settings.ai.testing')}
@@ -499,7 +522,7 @@ export function AiProviderForm() {
             t('settings.ai.test')
           )}
         </Button>
-        <Button type="submit" icon="check" disabled={saving || !dirty}>
+        <Button type="submit" icon="check" disabled={saving || !dirty} aria-busy={saving || undefined} data-testid="ai-save-btn">
           {t('common.save')}
         </Button>
       </div>

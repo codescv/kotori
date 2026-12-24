@@ -656,4 +656,174 @@ describe('SeriesDetail & EditSeriesDialog', () => {
       await waitFor(() => expect(btn).toBeEnabled());
     });
   });
+
+  describe('synchronous double-click locks on delete episode & edit series dialogs', () => {
+    it('locks delete-episode-confirm-btn synchronously so same-frame double clicks call removeEpisode once without not-found errors', async () => {
+      const host = createMockPlatformHost({ latencyMs: 0 });
+      const [targetSeries] = await host.anime.listSeries();
+      const [ep1, ep2] = await host.anime.listEpisodes(targetSeries!.id);
+      await useAnimeStore.getState().loadSeries(host);
+
+      const realRemove = host.anime.removeEpisode.bind(host.anime);
+      let resolveFirst!: () => void;
+      let rejectSecond!: (err: Error) => void;
+      let call = 0;
+      const removeSpy = vi.spyOn(host.anime, 'removeEpisode').mockImplementation((id, delFiles) => {
+        call += 1;
+        if (call === 1) {
+          return new Promise<void>((res) => {
+            resolveFirst = () => {
+              void realRemove(id, delFiles).then(res);
+            };
+          });
+        }
+        if (call === 2) {
+          return new Promise<void>((_res, rej) => {
+            rejectSecond = rej;
+          });
+        }
+        return realRemove(id, delFiles);
+      });
+
+      render(
+        <HostProvider host={host}>
+          <SeriesDetail seriesId={targetSeries!.id} />
+        </HostProvider>,
+      );
+
+      fireEvent.click(await screen.findByTestId(`delete-episode-btn-${ep1!.id}`));
+      const confirm = await screen.findByTestId('delete-episode-confirm-btn');
+      const cancel = screen.getByTestId('delete-episode-cancel-btn');
+
+      act(() => {
+        fireEvent.click(confirm);
+        fireEvent.click(confirm);
+      });
+
+      expect(removeSpy).toHaveBeenCalledTimes(1);
+      expect(confirm).toBeDisabled();
+      expect(confirm).toHaveAttribute('aria-busy', 'true');
+      expect(cancel).toBeDisabled();
+
+      // Escape cannot dismiss while delete is in flight.
+      fireEvent.keyDown(window, { key: 'Escape' });
+      expect(screen.getByTestId('delete-episode-dialog')).toBeInTheDocument();
+
+      await act(async () => {
+        resolveFirst();
+        await Promise.resolve();
+      });
+
+      await waitFor(() => expect(screen.queryByTestId('delete-episode-dialog')).toBeNull());
+      expect(removeSpy).toHaveBeenCalledTimes(1);
+      expect(useSnackbarStore.getState().queue).toHaveLength(1);
+      expect(useSnackbarStore.getState().queue[0]?.tone).toBe('info');
+
+      // Error unlocks confirm/cancel cleanly for retry on the next episode.
+      fireEvent.click(await screen.findByTestId(`delete-episode-btn-${ep2!.id}`));
+      const confirm2 = await screen.findByTestId('delete-episode-confirm-btn');
+      act(() => {
+        fireEvent.click(confirm2);
+        fireEvent.click(confirm2);
+      });
+      expect(removeSpy).toHaveBeenCalledTimes(2);
+      expect(confirm2).toBeDisabled();
+
+      await act(async () => {
+        rejectSecond(new Error('EBUSY'));
+        await Promise.resolve();
+      });
+      await waitFor(() => expect(confirm2).toBeEnabled());
+      expect(useSnackbarStore.getState().queue.at(-1)?.tone).toBe('error');
+
+      fireEvent.click(confirm2);
+      await waitFor(() => expect(screen.queryByTestId('delete-episode-dialog')).toBeNull());
+      expect(removeSpy).toHaveBeenCalledTimes(3);
+    });
+
+    it('locks edit-series-save-btn synchronously so same-frame double clicks call updateSeries once and error unlocks retry', async () => {
+      const host = createMockPlatformHost({ latencyMs: 0 });
+      const [series] = await host.anime.listSeries();
+      await useAnimeStore.getState().loadSeries(host);
+
+      const realUpdate = host.anime.updateSeries.bind(host.anime);
+      let resolveFirst!: () => void;
+      let rejectSecond!: (err: Error) => void;
+      let call = 0;
+      const updateSpy = vi.spyOn(host.anime, 'updateSeries').mockImplementation((id, patch) => {
+        call += 1;
+        if (call === 1) {
+          return new Promise((res) => {
+            resolveFirst = () => {
+              void realUpdate(id, patch).then(res);
+            };
+          });
+        }
+        if (call === 2) {
+          return new Promise((_res, rej) => {
+            rejectSecond = rej;
+          });
+        }
+        return realUpdate(id, patch);
+      });
+
+      render(
+        <HostProvider host={host}>
+          <SeriesDetail seriesId={series!.id} />
+        </HostProvider>,
+      );
+
+      fireEvent.click(await screen.findByTestId('edit-series-btn'));
+      await screen.findByTestId('edit-series-dialog');
+      fireEvent.change(screen.getByTestId('edit-series-title-input'), { target: { value: 'ことりの約束（新装版）' } });
+
+      const saveBtn = screen.getByTestId('edit-series-save-btn');
+      const cancelBtn = screen.getByTestId('edit-series-cancel-btn');
+      act(() => {
+        fireEvent.click(saveBtn);
+        fireEvent.click(saveBtn);
+      });
+
+      expect(updateSpy).toHaveBeenCalledTimes(1);
+      expect(saveBtn).toBeDisabled();
+      expect(saveBtn).toHaveAttribute('aria-busy', 'true');
+      expect(cancelBtn).toBeDisabled();
+
+      // Escape cannot close while saving is in flight.
+      fireEvent.keyDown(window, { key: 'Escape' });
+      expect(screen.getByTestId('edit-series-dialog')).toBeInTheDocument();
+
+      await act(async () => {
+        resolveFirst();
+        await Promise.resolve();
+      });
+
+      await waitFor(() => expect(screen.queryByTestId('edit-series-dialog')).toBeNull());
+      expect(updateSpy).toHaveBeenCalledTimes(1);
+      expect(useSnackbarStore.getState().queue).toHaveLength(1);
+
+      // Reopen and verify error unlocks save & cancel for retry.
+      fireEvent.click(screen.getByTestId('edit-series-btn'));
+      await screen.findByTestId('edit-series-dialog');
+      fireEvent.change(screen.getByTestId('edit-series-title-input'), { target: { value: 'ことりの約束（再試行）' } });
+      const saveBtn2 = screen.getByTestId('edit-series-save-btn');
+      act(() => {
+        fireEvent.click(saveBtn2);
+        fireEvent.click(saveBtn2);
+      });
+      expect(updateSpy).toHaveBeenCalledTimes(2);
+      expect(saveBtn2).toBeDisabled();
+
+      await act(async () => {
+        rejectSecond(new Error('SQLITE_BUSY'));
+        await Promise.resolve();
+      });
+      await waitFor(() => expect(saveBtn2).toBeEnabled());
+      expect(screen.getByText('SQLITE_BUSY')).toBeInTheDocument();
+
+      fireEvent.click(saveBtn2);
+      await waitFor(() => expect(screen.queryByTestId('edit-series-dialog')).toBeNull());
+      expect(updateSpy).toHaveBeenCalledTimes(3);
+    });
+  });
 });

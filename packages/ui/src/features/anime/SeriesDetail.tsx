@@ -46,9 +46,21 @@ export function SeriesDetail({ seriesId }: { readonly seriesId: string }) {
   const [deleteFiles, setDeleteFiles] = useState(false);
   const [deletingEpisode, setDeletingEpisode] = useState(false);
   const removingRef = useRef(false);
+  // Synchronous ownership-checked lock: prevents same-frame double clicks on confirm from deleting twice.
+  const deletingEpisodeOpRef = useRef<object | null>(null);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     removingRef.current = false;
+    deletingEpisodeOpRef.current = null;
+    setEditOpen(false);
     setDismissedSuggestion(false);
     setDeleteTarget(undefined);
     setDeleteFiles(false);
@@ -153,21 +165,31 @@ export function SeriesDetail({ seriesId }: { readonly seriesId: string }) {
     }
   };
 
+  const closeDeleteEpisodeDialog = (): void => {
+    if (deletingEpisodeOpRef.current) return;
+    setDeleteTarget(undefined);
+    setDeleteFiles(false);
+  };
+
   const handleConfirmDeleteEpisode = async (): Promise<void> => {
-    if (!deleteTarget || deletingEpisode) return;
+    if (!deleteTarget || deletingEpisodeOpRef.current) return;
+    const op = {};
+    deletingEpisodeOpRef.current = op;
     const target = deleteTarget;
     const removeFiles = deleteFiles;
-    const epTitle = formatAnimeEpisodeTitle(target, displaySeriesTitle, t);
     setDeletingEpisode(true);
     try {
+      const epTitle = formatAnimeEpisodeTitle(target, displaySeriesTitle, t);
       const cacheKey = `anime:${target.id}`;
       useAiCacheStore.getState().cancel(cacheKey);
       useAiCacheStore.getState().dismiss(cacheKey);
       await host.anime.removeEpisode(target.id, removeFiles);
       useAnimeStore.getState().forgetEpisode(seriesId, target.id);
       useRouteStore.getState().pruneAnimeEpisode(target.id);
-      setDeleteTarget(undefined);
-      setDeleteFiles(false);
+      if (mountedRef.current && deletingEpisodeOpRef.current === op) {
+        setDeleteTarget(undefined);
+        setDeleteFiles(false);
+      }
       void useAnimeStore.getState().invalidate(host);
       showSnackbar(
         removeFiles
@@ -178,7 +200,10 @@ export function SeriesDetail({ seriesId }: { readonly seriesId: string }) {
       void useAnimeStore.getState().invalidate(host);
       showSnackbar(errMsg(e), { tone: 'error' });
     } finally {
-      setDeletingEpisode(false);
+      if (deletingEpisodeOpRef.current === op) {
+        deletingEpisodeOpRef.current = null;
+        if (mountedRef.current) setDeletingEpisode(false);
+      }
     }
   };
 
@@ -305,12 +330,7 @@ export function SeriesDetail({ seriesId }: { readonly seriesId: string }) {
       {series && <EditSeriesDialog open={editOpen} series={series} onClose={() => setEditOpen(false)} />}
       <Dialog
         open={deleteTarget !== undefined}
-        onClose={() => {
-          if (!deletingEpisode) {
-            setDeleteTarget(undefined);
-            setDeleteFiles(false);
-          }
-        }}
+        onClose={closeDeleteEpisodeDialog}
         title={t('anime.episode.deleteTitle')}
         icon="delete"
         data-testid="delete-episode-dialog"
@@ -319,10 +339,7 @@ export function SeriesDetail({ seriesId }: { readonly seriesId: string }) {
             <Button
               variant="text"
               disabled={deletingEpisode}
-              onClick={() => {
-                setDeleteTarget(undefined);
-                setDeleteFiles(false);
-              }}
+              onClick={closeDeleteEpisodeDialog}
               data-testid="delete-episode-cancel-btn"
             >
               {t('common.cancel')}
@@ -331,6 +348,7 @@ export function SeriesDetail({ seriesId }: { readonly seriesId: string }) {
               variant="filled"
               icon="delete"
               disabled={deletingEpisode}
+              aria-busy={deletingEpisode || undefined}
               onClick={() => void handleConfirmDeleteEpisode()}
               data-testid="delete-episode-confirm-btn"
             >
@@ -429,6 +447,7 @@ export function SeriesDetail({ seriesId }: { readonly seriesId: string }) {
                     label={t('anime.episode.delete')}
                     data-testid={`delete-episode-btn-${ep.id}`}
                     onClick={() => {
+                      if (deletingEpisodeOpRef.current) return;
                       setDeleteTarget(ep);
                       setDeleteFiles(false);
                     }}

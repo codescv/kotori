@@ -586,6 +586,7 @@ export function createMockPlatformHost(options: MockHostOptions = {}): MockPlatf
         return importVolumeFrom(req.path, req.titleOverride);
       },
       async removeVolume(id) {
+        track('manga.removeVolume');
         await delay();
         getVolume(id);
         volumes.delete(id);
@@ -882,6 +883,7 @@ export function createMockPlatformHost(options: MockHostOptions = {}): MockPlatf
         ? {
             async openExternal(url: string) {
               track('files.openExternal');
+              await delay();
               emit({ type: 'host-notice', level: 'info', message: `openExternal: ${url.slice(0, 60)}…` });
             },
           }
