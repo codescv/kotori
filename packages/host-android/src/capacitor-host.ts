@@ -32,6 +32,7 @@ import type { CapacitorHostDeps } from './deps';
 import { createDownloadManager, type DownloadManager } from './downloads';
 import { createAnimeLibrary } from './library/anime';
 import { createMangaLibrary } from './library/manga';
+import { migrateIosSandboxPaths } from './sandbox-rebase';
 import { createSettingsStore, defaultSettings } from './settings';
 import { appDirs } from './storage/files';
 import { openKotoriDb } from './storage/idb';
@@ -63,6 +64,7 @@ export async function createCapacitorPlatformHost(overrides: Partial<CapacitorHo
 
   const db = await openKotoriDb(deps.idbFactory, deps.dbName);
   const dirs = appDirs(deps.dataRoot);
+  await migrateIosSandboxPaths(db, deps.dataRoot);
   const settingsStore = await createSettingsStore(db, defaultSettings(dirs.downloads), emit);
   const ctx: HostContext = { deps, db, dirs, settings: settingsStore, emit };
 

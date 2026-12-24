@@ -38,6 +38,11 @@ function isArchiveImage(name: string): boolean {
 
 const IMAGE_EXT = new Set(['jpg', 'jpeg', 'png', 'webp', 'gif', 'avif', 'bmp']);
 
+function normalizeMatchPath(path: string): string {
+  const stripped = path.startsWith('file://') ? path.slice('file://'.length) : path;
+  return stripped.length > 1 ? stripped.replace(/\/+$/, '') : stripped;
+}
+
 export interface MangaLibrary extends MangaApi {
   flush(): Promise<void>;
 }
@@ -75,6 +80,14 @@ export function createMangaLibrary(ctx: HostContext): MangaLibrary {
     const volume = await db.get('volumes', volumeId);
     if (!volume) throw new KotoriError('not-found', `volume not found: ${volumeId}`);
     return volume;
+  };
+
+  const resolveVolumeId = async (path: string): Promise<string> => {
+    const directId = stableId('vol', path);
+    if (await db.get('volumes', directId)) return directId;
+    const normPath = normalizeMatchPath(path);
+    const match = (await db.getAll('volumes')).find((v) => normalizeMatchPath(v.sourcePath) === normPath);
+    return match?.id ?? directId;
   };
 
   /** Width/height from the image header when the producer did not report them. */
@@ -206,7 +219,7 @@ export function createMangaLibrary(ctx: HostContext): MangaLibrary {
     const name = parseVolumeName(volumeName);
     const seriesTitle = doc.title ?? name.seriesTitle;
     return save(
-      stableId('vol', path),
+      await resolveVolumeId(path),
       {
         title: titleOverride ?? doc.volume ?? volumeName,
         ...(seriesTitle === '' ? {} : { seriesTitle }),
@@ -223,7 +236,7 @@ export function createMangaLibrary(ctx: HostContext): MangaLibrary {
   };
 
   const importArchive = async (path: string, titleOverride: string | undefined): Promise<MangaVolume> => {
-    const id = stableId('vol', path);
+    const id = await resolveVolumeId(path);
     const outDir = joinPath(dirs.manga, id);
     const existing = await db.get('volumes', id);
     const existingPages = existing ? await db.getAllFromIndex('pages', 'byVolume', id) : [];
@@ -279,7 +292,7 @@ export function createMangaLibrary(ctx: HostContext): MangaLibrary {
       pages.push({ index: pages.length, relativePath: image.name, ...(await sizeOf(image.path)), blocks: [] });
     }
     const name = parseVolumeName(basename(path));
-    const existingId = stableId('vol', path);
+    const existingId = await resolveVolumeId(path);
     const existingPages = await db.getAllFromIndex('pages', 'byVolume', existingId);
     // Keep VLM blocks saved on previous imports of the same folder.
     for (let i = 0; i < pages.length; i++) {

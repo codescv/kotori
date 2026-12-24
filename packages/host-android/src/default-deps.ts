@@ -41,8 +41,9 @@ import type {
   TorrentProgressEvent,
 } from './deps';
 import type { NativeSpeechPlugin } from './native-tts';
+import { createNativeDownload } from './native-download';
 import { bytesToStream } from './storage/unzip-stream';
-import { dirname, isWithin, joinPath, safeFileName } from './paths';
+import { joinPath, safeFileName } from './paths';
 import { createCapacitorFs } from './storage/files';
 
 interface PickedFile {
@@ -213,56 +214,6 @@ function safeConvertFileSrc(path: string): string {
   return prefix + rest;
 }
 
-/**
- * Native download via `Filesystem.downloadFile` (streams to disk on the Java
- * side, no base64 round-trip). Deprecated upstream in favour of
- * `@capacitor/file-transfer` but still shipped in Filesystem 8; callers fall
- * back to streaming `fetch` when it is unimplemented or fails.
- *
- * IMPORTANT Android quirk in `@capacitor/filesystem` 8.x (`LegacyFilesystemImplementation.kt`):
- * 1. Omitting `directory` defaults to `Environment.DIRECTORY_DOWNLOADS` (`"Download"`),
- *    which `getDirectory()` does not recognise and returns `null` (`NullPointerException`).
- * 2. `recursive: true` is ignored by `LegacyFilesystemImplementation`, so the parent
- *    directory must be created beforehand with `fs.mkdir(dirname(path))`.
- * 3. When `directory: Directory.Data` is supplied, `path` must be relative to `dataRoot`.
- */
-async function nativeDownload(fs: FsOps, dataRoot: string, url: string, path: string, options: DownloadToFileOptions): Promise<void> {
-  const root = dataRoot.replace(/\/+$/, '');
-  if (!isWithin(path, root)) {
-    throw new KotoriError('unsupported', 'nativeDownload only supports paths within Directory.Data');
-  }
-  const relPath = path.slice(root.length).replace(/^\/+/, '');
-  if (relPath === '') {
-    throw new KotoriError('invalid-argument', 'nativeDownload target path cannot be root');
-  }
-  await fs.mkdir(dirname(path));
-  const listener = await Filesystem.addListener('progress', (status) => {
-    if (status.url === url) options.onProgress(status.bytes, status.contentLength > 0 ? status.contentLength : undefined);
-  });
-  try {
-    if (options.signal.aborted) throw new KotoriError('cancelled', 'download aborted');
-    const aborted = new Promise<never>((_, reject) =>
-      options.signal.addEventListener('abort', () => reject(new KotoriError('cancelled', 'download aborted')), { once: true }),
-    );
-    const download = Filesystem.downloadFile({
-      url,
-      path: relPath,
-      directory: Directory.Data,
-      progress: true,
-      recursive: true,
-      ...(options.headers ? { headers: { ...options.headers } } : {}),
-    });
-    try {
-      await Promise.race([download, aborted]);
-    } catch (error) {
-      if (options.signal.aborted) void download.then(() => fs.remove(path), () => undefined);
-      throw error;
-    }
-  } finally {
-    await listener.remove();
-  }
-}
-
 /** Fill every dependency not supplied in `overrides`. */
 export async function resolveDeps(overrides: Partial<CapacitorHostDeps>): Promise<CapacitorHostDeps> {
   const fs = overrides.fs ?? createCapacitorFs();
@@ -296,7 +247,7 @@ export async function resolveDeps(overrides: Partial<CapacitorHostDeps>): Promis
     ...(overrides.downloadToFile
       ? { downloadToFile: overrides.downloadToFile }
       : !overrides.fs && Capacitor.isNativePlatform()
-        ? { downloadToFile: (url: string, path: string, options: DownloadToFileOptions) => nativeDownload(fs, dataRoot, url, path, options) }
+        ? { downloadToFile: createNativeDownload(fs, dataRoot) }
         : {}),
     ...(overrides.torrent
       ? { torrent: overrides.torrent }

@@ -397,8 +397,12 @@ export function createDownloadManager(ctx: HostContext, libs: DownloadLibraries)
     const track = tracker(task.id);
     await fetchToFile(source.volume.mokuroUrl, mokuroPath, signal, track, false);
     if (source.volume.imagesKind === 'archive') {
-      const tmp = joinPath(dirs.downloads, `${task.id}.zip`);
-      await fetchToFile(source.volume.imagesUrl, tmp, signal, track, resuming.has(task.id));
+      const existingZip = resuming.has(task.id)
+        ? task.files?.find((f) => extname(f.path) === 'zip' && f.path !== mokuroPath)?.path
+        : undefined;
+      const canResumeZip = existingZip !== undefined && (await deps.fs.stat(existingZip)) !== undefined;
+      const tmp = canResumeZip ? existingZip : joinPath(dirs.downloads, `${uniqueId(`mokuro-${task.id}`, deps.now())}.zip`);
+      await fetchToFile(source.volume.imagesUrl, tmp, signal, track, canResumeZip);
       // Extract entry-by-entry from a file stream directly into `imagesDir`,
       // stripping a shared top-level folder in a single pass.
       await deps.fs.remove(imagesDir);

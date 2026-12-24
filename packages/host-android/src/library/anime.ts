@@ -91,6 +91,10 @@ function isVideo(name: string): boolean {
 function isSubtitle(name: string): boolean {
   return SUBTITLE_EXT[extname(name)] !== undefined;
 }
+function normalizeMatchPath(path: string): string {
+  const stripped = path.startsWith('file://') ? path.slice('file://'.length) : path;
+  return stripped.length > 1 ? stripped.replace(/\/+$/, '') : stripped;
+}
 
 /** Attach each subtitle to the video whose stem is its longest boundary-aligned prefix, else to the unique same-episode video. */
 export function matchSidecars(videos: readonly FsEntry[], subs: readonly FsEntry[]): Map<string, FsEntry[]> {
@@ -303,14 +307,21 @@ export function createAnimeLibrary(ctx: HostContext, hooks: AnimeLibraryHooks): 
     const preferred = ctx.settings.current().anime.preferredSubtitleLanguages;
     const oldEpisodes = await db.getAllFromIndex('episodes', 'bySeries', seriesId);
     const oldById = new Map(oldEpisodes.map((e) => [e.id, e]));
+    const oldByPath = new Map(oldEpisodes.map((e) => [normalizeMatchPath(e.filePath), e]));
     const oldTracks = (await Promise.all(oldEpisodes.map((e) => db.getAllFromIndex('tracks', 'byEpisode', e.id)))).flat();
     const oldTrackById = new Map(oldTracks.map((t) => [t.id, t]));
+    const oldExternalTrackByKey = new Map<string, StoredTrack>();
+    for (const t of oldTracks) {
+      if (t.origin === 'external' && t.filePath !== undefined) {
+        oldExternalTrackByKey.set(`${t.episodeId}\u0000${normalizeMatchPath(t.filePath)}`, t);
+      }
+    }
 
     const episodes: StoredEpisode[] = [];
     const tracks: StoredTrack[] = [];
     for (const video of scan.videos) {
-      const id = stableId('ep', video.path);
-      const prev = oldById.get(id);
+      const prev = oldByPath.get(normalizeMatchPath(video.path)) ?? oldById.get(stableId('ep', video.path));
+      const id = prev?.id ?? stableId('ep', video.path);
       const parsedName = parseEpisodeName(video.name);
       const epTitle =
         parsedName.episode !== undefined
@@ -334,8 +345,10 @@ export function createAnimeLibrary(ctx: HostContext, hooks: AnimeLibraryHooks): 
       const episodeTracks: StoredTrack[] = oldTracks.filter((t) => t.episodeId === id && t.origin !== 'external');
       const addedExternalIds = new Set<string>();
       for (const sub of sidecars.get(video.path) ?? []) {
-        const trackId = stableId('trk', sub.path);
-        const prevTrack = oldTrackById.get(trackId);
+        const prevTrack =
+          oldExternalTrackByKey.get(`${id}\u0000${normalizeMatchPath(sub.path)}`) ??
+          oldTrackById.get(stableId('trk', sub.path));
+        const trackId = prevTrack?.id ?? stableId('trk', sub.path);
         if (!prevTrack) addedExternalIds.add(trackId);
         const language = detectSubtitleLanguageFromName(sub.name);
         const subStem = stem(sub.name);
@@ -544,7 +557,10 @@ export function createAnimeLibrary(ctx: HostContext, hooks: AnimeLibraryHooks): 
       if (request.path === '') throw new KotoriError('invalid-argument', 'path is required');
       return runSerialized(async () => {
         await unexcludeEpisodePath(request.path);
-        const existing = await db.get('series', stableId('ser', request.path));
+        const normPath = normalizeMatchPath(request.path);
+        const existing =
+          (await db.get('series', stableId('ser', request.path))) ??
+          (await db.getAll('series')).find((s) => normalizeMatchPath(s.sourcePath) === normPath);
         return scanSeries(request.path, request.titleOverride, existing, request.anilistId, request.coverUrl);
       });
     },
