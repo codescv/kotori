@@ -493,6 +493,7 @@ export const ja: Messages = {
   'settings.appearance.localeSystem': 'システムに従う',
   'settings.ai.modelOptions': '{label} の候補',
   'settings.feedback.defaultSummary': 'ユーザーフィードバック',
+  'settings.otaPendingNextLaunch': 'v{version} 準備完了（次回起動時に適用）',
 
   'common.remove': '削除',
   'common.dismiss': '閉じる',

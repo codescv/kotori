@@ -5,6 +5,10 @@ import { installWebDiagLog } from '@kotori/ui/web-diag-log';
 import { createCapacitorPlatformHost } from '../src/index';
 import { nativeSpeechPlugin } from '../src/default-deps';
 import { installNativeSpeechSynthesis } from '../src/native-tts';
+import { NativeOta, syncOtaInBackground } from '../src/ota';
+
+// Ensure Capacitor registers the native KotoriOta proxy before UI mount.
+void NativeOta;
 
 installWebDiagLog();
 
@@ -23,6 +27,9 @@ if (root) {
         if (handler && !handler()) {
           void CapacitorApp.minimizeApp();
         }
+      });
+      void CapacitorApp.addListener('appStateChange', ({ isActive }) => {
+        if (isActive) void syncOtaInBackground();
       });
       window.addEventListener('pagehide', () => {
         void host.dispose();

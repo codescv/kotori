@@ -6,6 +6,7 @@ build/
 .DS_Store
 .env
 .env.local
+*.pem
 playwright-report/
 test-results/
 packages/host-android/android/.gradle/

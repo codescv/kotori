@@ -1626,7 +1626,12 @@ public class KotoriTorrentPlugin extends Plugin {
                 int eq = part.indexOf('=');
                 if (eq <= 0) continue;
                 String k = part.substring(0, eq);
-                String v = URLDecoder.decode(part.substring(eq + 1), StandardCharsets.UTF_8);
+                String v;
+                try {
+                    v = URLDecoder.decode(part.substring(eq + 1), StandardCharsets.UTF_8.name());
+                } catch (Exception ignored) {
+                    continue;
+                }
                 if ("xt".equals(k) && v.startsWith("urn:btih:")) {
                     String hash = v.substring("urn:btih:".length()).trim();
                     if (hash.length() == 40) {

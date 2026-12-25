@@ -493,6 +493,7 @@ export const en: Messages = {
   'settings.appearance.localeSystem': 'System Default',
   'settings.ai.modelOptions': '{label} options',
   'settings.feedback.defaultSummary': 'User feedback',
+  'settings.otaPendingNextLaunch': 'v{version} ready for next launch',
 
   'common.remove': 'Remove',
   'common.dismiss': 'Dismiss',

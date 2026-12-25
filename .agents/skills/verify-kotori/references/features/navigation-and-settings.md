@@ -23,7 +23,7 @@ watches:
 - Shell & Persona: `data-testid="brand-persona-trigger"`, `data-testid="assistant-avatar"`, `data-testid="persona-avatar-presets"`, `data-testid="persona-avatar-file"`, `data-testid="persona-preset-<id>"`.
 - Settings sections: `data-testid="settings-ai"`, `data-testid="settings-dictionary"`, `data-testid="settings-learning"`, `data-testid="settings-appearance"`, `data-testid="settings-media"`, `data-testid="settings-about"`, `data-testid="settings-about-platform"`.
 - Forms & dialogs: `data-testid="gemini-fields"`, `data-testid="vertex-fields"`, `data-testid="ai-test-result"`, `data-testid="ai-save-btn"`, `data-testid="ai-clear-cache-btn"`, `data-testid="settings-furigana-mode"`, `data-testid="settings-app-icon"`, `data-testid="dict-manage-btn"`, `data-testid="dict-manage-dialog"`, `data-testid="dict-manage-close-btn"`, `data-testid="dict-install-all-presets-btn"`, `data-testid="dict-preset-install-<id>"`, `data-testid="dict-row-<id>"`, `data-testid="open-agent-feedback-btn"`, `data-testid="agent-feedback-dialog"`, `data-testid="cancel-agent-feedback-btn"`, `data-testid="send-agent-feedback-btn"`, `data-testid="agent-feedback-include-logs"`.
-- Updater: `data-testid="update-banner"`, `data-testid="settings-update-section"`, `data-testid="check-update-btn"`.
+- Updater: `data-testid="update-banner"`, `data-testid="settings-update-section"`, `data-testid="check-update-btn"`, `data-testid="ota-pending-note"`.
 
 ## Shortcuts & Gestures
 - Horizontal swipes on `<main>` switch top-level tabs (`anime` ↔ `manga` ↔ `downloads` ↔ `settings`), disabled inside `Player` and `MangaReader`.

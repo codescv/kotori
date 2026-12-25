@@ -21,5 +21,22 @@ export { createCapacitorPlatformHost, ANDROID_CAPABILITIES } from './capacitor-h
 export type { CapacitorHostDeps, FsEntry, FsOps, PickFilesOptions } from './deps';
 export { defaultSettings, mergeSettings } from './settings';
 export { createNativeSpeechSynthesis, installNativeSpeechSynthesis, NativeSpeechUtterance, type NativeSpeechPlugin } from './native-tts';
+export {
+  getOtaStatus,
+  initWebOta,
+  NativeOta,
+  notifyOtaAppReady,
+  OTA_BOOT_SYNC_DELAY_MS,
+  OTA_ERROR_RETRY_BACKOFF_MS,
+  OTA_FOREGROUND_SYNC_COOLDOWN_MS,
+  resetOtaClientState,
+  resetOtaToBundled,
+  syncOtaInBackground,
+  type KotoriOtaPlugin,
+  type OtaReadyResult,
+  type OtaStatus,
+  type OtaSyncResult,
+  type OtaSyncState,
+} from './ota';
 
 export type CreateCapacitorPlatformHost = typeof import('./capacitor-host').createCapacitorPlatformHost;

@@ -79,6 +79,7 @@
 .k-shell--compact .k-settings__footer { padding: 14px 16px; }
 .k-settings__footer-meta { display: flex; flex-direction: column; gap: 4px; }
 .k-settings__footer-meta p { margin: 0; }
+.k-settings__ota-note { color: var(--md-sys-color-primary); }
 
 .k-agent-feedback {
   padding-top: 10px;
