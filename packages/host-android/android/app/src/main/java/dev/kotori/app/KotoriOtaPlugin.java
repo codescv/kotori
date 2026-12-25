@@ -82,7 +82,7 @@ public class KotoriOtaPlugin extends Plugin {
     @PluginMethod
     public void resetToBundled(PluginCall call) {
         try {
-            KotoriOtaRuntime.getManager(getContext()).resetToBundled();
+            KotoriOtaRuntime.resetToBundled(getContext());
             JSObject ret = new JSObject();
             ret.put("ok", true);
             call.resolve(ret);
