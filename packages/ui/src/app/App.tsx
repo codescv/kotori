@@ -7,6 +7,7 @@ import { useEffect, useRef } from 'react';
 import type { PlatformHost } from '@kotori/core';
 import { SnackbarHost } from '../components/m3/Snackbar';
 import { useAnimeStore } from '../features/anime/useAnimeStore';
+import { initWebOta } from '../features/updater/ota';
 import { isIosCapacitorRuntime, useUpdateStore } from '../features/updater/updater';
 import { HostProvider, useHost } from '../host/HostContext';
 import { useHostEvents } from '../host/useHostEvents';
@@ -44,6 +45,10 @@ function AppInner() {
       void useUpdateStore.getState().checkForUpdate(host, { silent: true });
     }
   }, [host, load]);
+
+  // Silent next-launch OTA: confirm healthy mount to cancel native rollback watchdog,
+  // then check for newer signed web bundles in the background after first paint.
+  useEffect(() => initWebOta(), []);
 
   // Wire Android system back gesture / hardware back button (`window.__kotoriHandleBack`,
   // Capacitor `backbutton` document event) and browser `popstate`.

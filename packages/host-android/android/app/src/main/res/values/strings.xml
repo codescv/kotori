@@ -2,7 +2,7 @@
 <resources>
     <string name="app_name">Kotori</string>
     <string name="title_activity_main">Kotori</string>
-    <string name="package_name">dev.kotori.app</string>
-    <string name="custom_url_scheme">dev.kotori.app</string>
+    <string name="package_name" translatable="false">dev.kotori.app</string>
+    <string name="custom_url_scheme" translatable="false">dev.kotori.app</string>
     <string name="send_feedback">Send feedback</string>
 </resources>

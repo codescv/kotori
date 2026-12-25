@@ -81,7 +81,7 @@ final class AndroidLogcatReader implements ProcessLogcatReader {
                 try {
                     Thread.sleep(clampedTimeout);
                     if (!finished.get()) {
-                        proc.destroyForcibly();
+                        proc.destroy();
                     }
                 } catch (InterruptedException ignored) {
                     // Normal cancellation once drain finishes.
@@ -104,7 +104,7 @@ final class AndroidLogcatReader implements ProcessLogcatReader {
             }
 
             try {
-                process.waitFor(200L, TimeUnit.MILLISECONDS);
+                process.waitFor();
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
             }
@@ -131,7 +131,7 @@ final class AndroidLogcatReader implements ProcessLogcatReader {
                 } catch (Throwable ignored) {
                     // ignore
                 }
-                process.destroyForcibly();
+                process.destroy();
             }
         }
 

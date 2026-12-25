@@ -5,20 +5,28 @@ import android.graphics.Color;
 import android.hardware.SensorManager;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.SystemClock;
 import android.view.OrientationEventListener;
 import android.view.View;
 import android.view.Window;
 import android.view.WindowManager;
 import android.webkit.WebView;
 import androidx.activity.OnBackPressedCallback;
+import androidx.annotation.Nullable;
 import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
+import com.getcapacitor.Bridge;
 import com.getcapacitor.BridgeActivity;
+import com.getcapacitor.ServerPath;
 import com.getcapacitor.WebViewListener;
+import dev.kotori.app.ota.VibeOtaManager;
 import java.util.Locale;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 public class MainActivity extends BridgeActivity {
     private float safeTopDp = 0f;
@@ -28,13 +36,48 @@ public class MainActivity extends BridgeActivity {
     private boolean immersive = false;
     private OrientationEventListener portraitUnlockListener;
     private Runnable portraitUnlockFallbackRunnable;
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private final AtomicBoolean otaReadyConfirmed = new AtomicBoolean(false);
+    @Nullable private Runnable otaReadyCallback;
+    @Nullable private Runnable otaWatchdogRunnable;
+    private long otaWatchdogRemainingMs = 0L;
+    private long otaWatchdogArmedAtMs = 0L;
 
     @Override
     public void onCreate(Bundle savedInstanceState) {
         CrashLogRecorder.install(getApplicationContext(), KotoriDiagLog.shared());
         KotoriDiagLog.shared().record("APP", "MainActivity onCreate");
         registerPlugin(KotoriTorrentPlugin.class);
+        registerPlugin(KotoriOtaPlugin.class);
+
+        // Evaluate silent next-launch OTA state once per process before Capacitor mounts web root.
+        VibeOtaManager.LaunchDecision otaLaunch =
+            KotoriOtaRuntime.prepareLaunchOnce(getApplicationContext());
+        if (otaLaunch.otaDirectory != null) {
+            bridgeBuilder.setServerPath(
+                new ServerPath(ServerPath.PathType.BASE_PATH, otaLaunch.otaDirectory.getAbsolutePath())
+            );
+        } else {
+            bridgeBuilder.setServerPath(
+                new ServerPath(ServerPath.PathType.ASSET_PATH, Bridge.DEFAULT_WEB_ASSET_DIR)
+            );
+        }
+        otaReadyConfirmed.set(!otaLaunch.needsConfirmation);
+        if (otaLaunch.needsConfirmation) {
+            otaWatchdogRemainingMs =
+                KotoriOtaRuntime.getManager(getApplicationContext()).getConfig().watchdogTimeoutMs;
+            otaReadyCallback = () -> {
+                otaReadyConfirmed.set(true);
+                mainHandler.post(this::cancelOtaWatchdog);
+            };
+            KotoriOtaRuntime.setOnAppReadyCallback(otaReadyCallback);
+        }
+
         super.onCreate(savedInstanceState);
+
+        if (otaLaunch.needsConfirmation && !otaReadyConfirmed.get()) {
+            armOtaWatchdog();
+        }
 
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
             @Override
@@ -130,6 +173,20 @@ public class MainActivity extends BridgeActivity {
     }
 
     @Override
+    public void onStart() {
+        super.onStart();
+        if (!otaReadyConfirmed.get() && otaWatchdogRemainingMs > 0L && otaWatchdogRunnable == null) {
+            armOtaWatchdog();
+        }
+    }
+
+    @Override
+    public void onStop() {
+        pauseOtaWatchdog();
+        super.onStop();
+    }
+
+    @Override
     public void onResume() {
         super.onResume();
         if (getWindow() != null) {
@@ -148,8 +205,64 @@ public class MainActivity extends BridgeActivity {
 
     @Override
     public void onDestroy() {
+        cancelOtaWatchdog();
+        KotoriOtaRuntime.clearOnAppReadyCallback(otaReadyCallback);
+        otaReadyCallback = null;
         cancelPortraitUnlock();
         super.onDestroy();
+    }
+
+    private void armOtaWatchdog() {
+        if (otaReadyConfirmed.get() || otaWatchdogRemainingMs <= 0L) return;
+        cancelOtaWatchdog();
+        otaWatchdogArmedAtMs = SystemClock.elapsedRealtime();
+        otaWatchdogRunnable = () -> {
+            otaWatchdogRunnable = null;
+            otaWatchdogArmedAtMs = 0L;
+            if (otaReadyConfirmed.get() || isFinishing() || isDestroyed()) return;
+            VibeOtaManager mgr = KotoriOtaRuntime.getManager(getApplicationContext());
+            VibeOtaManager.RollbackResult rb = mgr.rollbackUnconfirmedLaunch("watchdog-timeout");
+            if (rb.rolledBack && getBridge() != null) {
+                WebView wv = getBridge().getWebView();
+                if (wv != null) {
+                    wv.clearCache(true);
+                }
+                if (rb.targetDirectory != null) {
+                    getBridge().setServerBasePath(rb.targetDirectory.getAbsolutePath());
+                } else {
+                    getBridge().setServerAssetPath(Bridge.DEFAULT_WEB_ASSET_DIR);
+                }
+                if (rb.needsConfirmation) {
+                    otaWatchdogRemainingMs = mgr.getConfig().watchdogTimeoutMs;
+                    armOtaWatchdog();
+                } else {
+                    otaReadyConfirmed.set(true);
+                    otaWatchdogRemainingMs = 0L;
+                }
+            }
+        };
+        mainHandler.postDelayed(otaWatchdogRunnable, otaWatchdogRemainingMs);
+    }
+
+    private void pauseOtaWatchdog() {
+        if (otaWatchdogRunnable != null) {
+            mainHandler.removeCallbacks(otaWatchdogRunnable);
+            otaWatchdogRunnable = null;
+            if (otaWatchdogArmedAtMs > 0L) {
+                long elapsed = Math.max(0L, SystemClock.elapsedRealtime() - otaWatchdogArmedAtMs);
+                otaWatchdogRemainingMs = Math.max(1_000L, otaWatchdogRemainingMs - elapsed);
+                otaWatchdogArmedAtMs = 0L;
+            }
+        }
+    }
+
+    private void cancelOtaWatchdog() {
+        if (otaWatchdogRunnable != null) {
+            mainHandler.removeCallbacks(otaWatchdogRunnable);
+            otaWatchdogRunnable = null;
+        }
+        otaWatchdogArmedAtMs = 0L;
+        otaWatchdogRemainingMs = 0L;
     }
 
     public void setImmersive(boolean on, String orientation) {

@@ -3,6 +3,7 @@
  * appearance, library & downloads) plus a full-width about/update footer.
  * Two columns on expanded windows, one column on phones.
  */
+import { useEffect, useState } from 'react';
 import { CompactBrandButton } from '../../components/AssistantAvatar';
 import { useHost } from '../../host/HostContext';
 import { useT } from '../../i18n';
@@ -13,6 +14,7 @@ import { LearningSection } from './LearningSection';
 import { MediaSection } from './MediaSection';
 import { DictionarySection } from './sections/DictionarySection';
 import { AgentFeedbackSection } from './AgentFeedbackSection';
+import { getOtaStatus, isNativeCapacitorRuntime, type OtaStatus } from '../updater/ota';
 import { UpdateSection } from '../updater/UpdateBanner';
 import './settings.css';
 
@@ -20,6 +22,20 @@ export function SettingsPage() {
   const t = useT();
   const host = useHost();
   const info = host.info;
+  const [otaStatus, setOtaStatus] = useState<OtaStatus | null>(null);
+
+  useEffect(() => {
+    if (!isNativeCapacitorRuntime()) return;
+    let alive = true;
+    void getOtaStatus().then((st) => {
+      if (alive && st) setOtaStatus(st);
+    });
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  const displayVersion = otaStatus?.activeVersion || info.version;
   return (
     <div className="k-page k-settings">
       <header className="k-page__header">
@@ -54,11 +70,16 @@ export function SettingsPage() {
           <p data-testid="settings-about-origin">{t('settings.about.nameOrigin')}</p>
           <p>
             <span data-testid="settings-about-platform">
-              {t('settings.about.platform', { platform: info.platform, os: info.os, version: info.version })}
+              {t('settings.about.platform', { platform: info.platform, os: info.os, version: displayVersion })}
             </span>
             {' · '}
             <span>{t('settings.about.dataDir', { dir: info.dataDir })}</span>
           </p>
+          {otaStatus?.pendingVersion && (
+            <p className="k-settings__ota-note" data-testid="ota-pending-note">
+              {t('settings.otaPendingNextLaunch', { version: otaStatus.pendingVersion })}
+            </p>
+          )}
         </div>
       </footer>
     </div>

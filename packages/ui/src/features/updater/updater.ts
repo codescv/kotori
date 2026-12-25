@@ -17,6 +17,7 @@ import { create } from 'zustand';
 import type { PlatformHost } from '@kotori/core';
 import { getCurrentTranslator } from '../../i18n';
 import { showSnackbar } from '../../stores/snackbar';
+import { getOtaStatus } from './ota';
 
 export const GITHUB_RELEASE_API_URL = 'https://api.github.com/repos/codescv/kotori/releases/latest';
 export const GITHUB_RELEASES_LIST_URL = 'https://api.github.com/repos/codescv/kotori/releases?per_page=5';
@@ -350,8 +351,12 @@ export const useUpdateStore = create<UpdateState>((set, get) => ({
     const t = getCurrentTranslator();
     const silent = options?.silent ?? false;
     const fetchImpl = options?.fetchImpl ?? globalThis.fetch?.bind(globalThis);
-    const currentVersion = host.info.version;
-    set({ status: 'checking', currentVersion, error: undefined });
+    set({ status: 'checking', currentVersion: host.info.version, error: undefined });
+    // Compare GitHub APK release against the installed native binary version (not any newer OTA
+    // web bundle activeVersion) so native APK / bridge upgrades are never hidden by Web OTA.
+    const otaStatus = await getOtaStatus();
+    const currentVersion = otaStatus?.bundledVersion || host.info.version;
+    set({ currentVersion });
     try {
       if (typeof fetchImpl !== 'function') {
         throw new Error(t('updater.errNoFetch'));

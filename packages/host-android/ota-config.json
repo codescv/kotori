@@ -1,0 +1,12 @@
+{
+  "schema": 1,
+  "appId": "dev.kotori.app",
+  "nativeBridgeVersion": 1,
+  "manifestUrl": "https://github.com/codescv/kotori/releases/download/ota-latest/ota-manifest.json",
+  "allowedBundleHosts": [
+    "github.com",
+    "objects.githubusercontent.com",
+    "release-assets.githubusercontent.com"
+  ],
+  "publicKeySpkiBase64": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEFCoS1kGk8bQMuU8PZQkvs3BAhmFs4SDKLu2mSggu+AaBvNAknSisBpUjeUTTfOHAsHPOhS1l7MfgYMYz6LiKjQ=="
+}

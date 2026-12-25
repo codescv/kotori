@@ -34,6 +34,23 @@ export {
   redactWebLog,
   getWebDiagStats,
 } from './features/settings/webDiagLog';
+export {
+  getOtaStatus,
+  initWebOta,
+  isNativeCapacitorRuntime,
+  notifyOtaAppReady,
+  OTA_BOOT_SYNC_DELAY_MS,
+  OTA_ERROR_RETRY_BACKOFF_MS,
+  OTA_FOREGROUND_SYNC_COOLDOWN_MS,
+  resetOtaClientState,
+  resetOtaToBundled,
+  syncOtaInBackground,
+  type KotoriOtaPlugin,
+  type OtaReadyResult,
+  type OtaStatus,
+  type OtaSyncResult,
+  type OtaSyncState,
+} from './features/updater/ota';
 
 export interface MountedApp {
   readonly root: Root;

@@ -497,6 +497,7 @@ export const zhCN = {
   'settings.appearance.localeSystem': '跟随系统',
   'settings.ai.modelOptions': '{label} 选项',
   'settings.feedback.defaultSummary': '用户反馈',
+  'settings.otaPendingNextLaunch': 'v{version} 已就绪，下次启动生效',
 
   'common.remove': '移除',
   'common.dismiss': '关闭提示',

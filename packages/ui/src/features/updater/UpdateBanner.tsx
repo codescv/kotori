@@ -6,12 +6,14 @@
  * the system installer directly; 「安装更新」 only remains as a re-trigger in case
  * the user dismissed the installer (or to retry after granting permission).
  */
+import { useEffect, useState } from 'react';
 import { Button } from '../../components/m3/Button';
 import { IconButton } from '../../components/m3/IconButton';
 import { LinearProgress } from '../../components/m3/Progress';
 import { useHost } from '../../host/HostContext';
 import { useT } from '../../i18n';
 import { formatBytes } from '../downloads/format';
+import { getOtaStatus } from './ota';
 import { isIosCapacitorRuntime, useUpdateStore } from './updater';
 import './updater.css';
 
@@ -109,6 +111,7 @@ export function UpdateSection() {
   const host = useHost();
   const t = useT();
   const status = useUpdateStore((s) => s.status);
+  const storeCurrentVersion = useUpdateStore((s) => s.currentVersion);
   const release = useUpdateStore((s) => s.release);
   const progressPercent = useUpdateStore((s) => s.progressPercent);
   const downloadedBytes = useUpdateStore((s) => s.downloadedBytes);
@@ -118,8 +121,24 @@ export function UpdateSection() {
   const checkForUpdate = useUpdateStore((s) => s.checkForUpdate);
   const downloadUpdate = useUpdateStore((s) => s.downloadUpdate);
   const installDownloadedApk = useUpdateStore((s) => s.installDownloadedApk);
+  const [bundledVersion, setBundledVersion] = useState<string | null>(null);
+  const isIos = isIosCapacitorRuntime();
 
-  if (isIosCapacitorRuntime()) return null;
+  useEffect(() => {
+    if (isIos) return;
+    let alive = true;
+    void getOtaStatus().then((st) => {
+      if (alive && st?.bundledVersion) setBundledVersion(st.bundledVersion);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [isIos]);
+
+  if (isIos) return null;
+
+  const installedVersion =
+    bundledVersion || (status !== 'idle' ? storeCurrentVersion : host.info.version);
 
   return (
     <div className="k-update-section" data-testid="settings-update-section">
@@ -128,8 +147,8 @@ export function UpdateSection() {
           <span className="k-label-large">{t('updater.sectionTitle')}</span>
           <span className="k-body-small k-muted" data-testid="update-status-text">
             {status === 'checking' && t('updater.statusChecking')}
-            {status === 'up-to-date' && t('updater.statusUpToDate', { version: host.info.version })}
-            {status === 'available' && release && t('updater.statusAvailable', { version: release.version, current: host.info.version })}
+            {status === 'up-to-date' && t('updater.statusUpToDate', { version: installedVersion })}
+            {status === 'available' && release && t('updater.statusAvailable', { version: release.version, current: installedVersion })}
             {status === 'downloading' &&
               t('updater.statusDownloading', {
                 version: release?.version ?? '',
@@ -140,7 +159,7 @@ export function UpdateSection() {
                 ? t('updater.statusNeedsPermission')
                 : t('updater.statusReadyToInstall', { version: release?.version ?? '' }))}
             {status === 'error' && t('updater.statusError', { message: error ?? t('updater.unknownError') })}
-            {status === 'idle' && t('updater.statusIdle', { version: host.info.version })}
+            {status === 'idle' && t('updater.statusIdle', { version: installedVersion })}
           </span>
         </div>
         <div className="k-update-section__buttons">
