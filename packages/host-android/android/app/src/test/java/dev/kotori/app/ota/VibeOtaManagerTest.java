@@ -31,6 +31,7 @@ import java.util.Base64;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.zip.CRC32;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 import org.junit.After;
@@ -228,7 +229,25 @@ public class VibeOtaManagerTest {
             assertTrue(expected.getMessage().contains("traversal"));
         }
 
-        // 2. native-bridge.js forbidden
+        // 2. Unix symlink entry (S_IFLNK = 0120000)
+        File symlinkZip = writeTempFile("symlink.zip", makeUnixSymlinkZip("index.html", "/etc/passwd"));
+        try {
+            VibeOtaZip.extractSafe(symlinkZip, new File(tempDir, "out-symlink"), cfg);
+            fail("Expected SecurityException for Unix symlink");
+        } catch (SecurityException expected) {
+            assertTrue(expected.getMessage().toLowerCase().contains("symlink"));
+        }
+
+        // 3. Encrypted ZIP entry (GP bit 0)
+        File encryptedZip = writeTempFile("encrypted.zip", makeEncryptedEntryZip("index.html", "<html>secret</html>"));
+        try {
+            VibeOtaZip.extractSafe(encryptedZip, new File(tempDir, "out-encrypted"), cfg);
+            fail("Expected SecurityException for encrypted ZIP entry");
+        } catch (SecurityException expected) {
+            assertTrue(expected.getMessage().toLowerCase().contains("encrypted"));
+        }
+
+        // 4. native-bridge.js forbidden (both root and nested)
         Map<String, String> withBridge = new LinkedHashMap<>();
         withBridge.put("index.html", "<html>hi</html>");
         withBridge.put("native-bridge.js", "evil()");
@@ -240,7 +259,18 @@ public class VibeOtaManagerTest {
             assertTrue(expected.getMessage().contains("native-bridge.js"));
         }
 
-        // 3. Missing index.html
+        Map<String, String> withNestedBridge = new LinkedHashMap<>();
+        withNestedBridge.put("index.html", "<html>hi</html>");
+        withNestedBridge.put("assets/native-bridge.js", "evil()");
+        File nestedBridgeZip = writeTempFile("nested-bridge.zip", makeZip(withNestedBridge));
+        try {
+            VibeOtaZip.extractSafe(nestedBridgeZip, new File(tempDir, "out-nested-bridge"), cfg);
+            fail("Expected SecurityException for nested assets/native-bridge.js");
+        } catch (SecurityException expected) {
+            assertTrue(expected.getMessage().contains("native-bridge.js"));
+        }
+
+        // 5. Missing index.html
         File noIndexZip = writeTempFile("noindex.zip", makeZip(Collections.singletonMap("assets/app.js", "console.log(1)")));
         try {
             VibeOtaZip.extractSafe(noIndexZip, new File(tempDir, "out-noindex"), cfg);
@@ -577,6 +607,288 @@ public class VibeOtaManagerTest {
         assertNull(res.pendingVersion);
     }
 
+    @Test
+    public void currentLaunchDecisionDoesNotBumpCountersOrPromotePending() throws Exception {
+        byte[] v68Zip = makeZip(Collections.singletonMap("index.html", "<html>0.1.68</html>"));
+        byte[] v69Zip = makeZip(Collections.singletonMap("index.html", "<html>0.1.69</html>"));
+        final String[] manifestHolder = new String[1];
+        final byte[][] zipHolder = new byte[1][];
+        VibeOtaHttp mockHttp = makeMockHttp(manifestHolder, zipHolder);
+
+        VibeOtaConfig cfg = makeConfig(
+            "0.1.67",
+            1,
+            "https://github.com/codescv/kotori/releases/download/ota-latest/ota-manifest.json",
+            false
+        );
+
+        // Stage 0.1.68 on initial bundled launch.
+        manifestHolder[0] = signManifestJson(
+            "dev.kotori.app",
+            "0.1.68",
+            1,
+            "https://github.com/codescv/kotori/releases/download/ota-latest/kotori-web-0.1.68.zip",
+            VibeOtaCrypto.sha256Hex(v68Zip),
+            v68Zip.length
+        );
+        zipHolder[0] = v68Zip;
+        VibeOtaManager m1 = new VibeOtaManager(cfg, mockHttp, null);
+        m1.prepareLaunch();
+        assertEquals("staged", m1.sync().status);
+
+        // Cold launch promotes 0.1.68 as unconfirmed (bootAttempts == 1).
+        VibeOtaManager m2 = new VibeOtaManager(cfg, mockHttp, null);
+        VibeOtaManager.LaunchDecision initial = m2.prepareLaunch();
+        assertTrue(initial.isOtaActive());
+        assertEquals("0.1.68", initial.activeVersion);
+        assertTrue(initial.needsConfirmation);
+
+        // Stage newer 0.1.69 while 0.1.68 is running unconfirmed.
+        manifestHolder[0] = signManifestJson(
+            "dev.kotori.app",
+            "0.1.69",
+            1,
+            "https://github.com/codescv/kotori/releases/download/ota-latest/kotori-web-0.1.69.zip",
+            VibeOtaCrypto.sha256Hex(v69Zip),
+            v69Zip.length
+        );
+        zipHolder[0] = v69Zip;
+        assertEquals("staged", m2.sync().status);
+
+        // Repeated same-process currentLaunchDecision() calls (e.g. Activity recreations) must keep
+        // returning 0.1.68 without incrementing unconfirmedBootAttempts or promoting 0.1.69.
+        for (int i = 0; i < 3; i++) {
+            VibeOtaManager.LaunchDecision live = m2.currentLaunchDecision();
+            assertTrue(live.isOtaActive());
+            assertEquals("0.1.67", live.bundledVersion);
+            assertEquals("0.1.68", live.activeVersion);
+            assertEquals(initial.otaDirectory, live.otaDirectory);
+            assertTrue(live.needsConfirmation);
+            assertNull(live.rolledBackFromVersion);
+        }
+        assertEquals("0.1.69", m2.getStatus().pendingVersion);
+        VibeOtaState persisted = VibeOtaState.load(new File(cfg.otaRootDir, "ota-state.json"));
+        assertEquals(1, persisted.unconfirmedBootAttempts);
+        assertEquals("0.1.69", persisted.pendingVersion);
+
+        // Next cold launch sees attempt 2 (still boots 0.1.68, proving counters were not bumped).
+        VibeOtaManager m3 = new VibeOtaManager(cfg, mockHttp, null);
+        VibeOtaManager.LaunchDecision nextCold = m3.prepareLaunch();
+        assertEquals("0.1.68", nextCold.activeVersion);
+        assertTrue(nextCold.needsConfirmation);
+        assertNull(nextCold.rolledBackFromVersion);
+    }
+
+    @Test
+    public void currentLaunchDecisionAfterRollbackToBundledNeverReturnsDeletedDir() throws Exception {
+        byte[] v68Zip = makeZip(Collections.singletonMap("index.html", "<html>0.1.68-bad</html>"));
+        final String[] manifestHolder = new String[1];
+        final byte[][] zipHolder = new byte[1][];
+        VibeOtaHttp mockHttp = makeMockHttp(manifestHolder, zipHolder);
+
+        VibeOtaConfig cfg = makeConfig(
+            "0.1.67",
+            1,
+            "https://github.com/codescv/kotori/releases/download/ota-latest/ota-manifest.json",
+            false
+        );
+
+        manifestHolder[0] = signManifestJson(
+            "dev.kotori.app",
+            "0.1.68",
+            1,
+            "https://github.com/codescv/kotori/releases/download/ota-latest/kotori-web-0.1.68.zip",
+            VibeOtaCrypto.sha256Hex(v68Zip),
+            v68Zip.length
+        );
+        zipHolder[0] = v68Zip;
+
+        VibeOtaManager m1 = new VibeOtaManager(cfg, mockHttp, null);
+        m1.prepareLaunch();
+        assertEquals("staged", m1.sync().status);
+
+        VibeOtaManager m2 = new VibeOtaManager(cfg, mockHttp, null);
+        VibeOtaManager.LaunchDecision launched = m2.prepareLaunch();
+        assertEquals("0.1.68", launched.activeVersion);
+        assertNotNull(launched.otaDirectory);
+        assertTrue(launched.otaDirectory.isDirectory());
+        assertTrue(launched.needsConfirmation);
+
+        // Watchdog rolls back to bundled and GC deletes bundles/0.1.68.
+        VibeOtaManager.RollbackResult rb = m2.rollbackUnconfirmedLaunch("watchdog-timeout");
+        assertTrue(rb.rolledBack);
+        assertEquals("0.1.68", rb.failedVersion);
+        assertEquals("0.1.67", rb.targetVersion);
+        assertNull(rb.targetDirectory);
+        assertFalse(rb.needsConfirmation);
+        assertFalse(launched.otaDirectory.exists());
+
+        // Same-process Activity recreate must receive bundled assets, never deleted bundles/0.1.68.
+        VibeOtaManager.LaunchDecision afterRollback = m2.currentLaunchDecision();
+        assertNull(afterRollback.otaDirectory);
+        assertFalse(afterRollback.isOtaActive());
+        assertEquals("0.1.67", afterRollback.bundledVersion);
+        assertEquals("0.1.67", afterRollback.activeVersion);
+        assertFalse(afterRollback.needsConfirmation);
+        assertEquals("0.1.68", afterRollback.rolledBackFromVersion);
+    }
+
+    @Test
+    public void currentLaunchDecisionTracksFallbackOtaConfirmationAndResetToBundled() throws Exception {
+        byte[] v68Zip = makeZip(Collections.singletonMap("index.html", "<html>0.1.68-good</html>"));
+        byte[] v69Zip = makeZip(Collections.singletonMap("index.html", "<html>0.1.69-bad</html>"));
+        final String[] manifestHolder = new String[1];
+        final byte[][] zipHolder = new byte[1][];
+        VibeOtaHttp mockHttp = makeMockHttp(manifestHolder, zipHolder);
+
+        VibeOtaConfig cfg = makeConfig(
+            "0.1.67",
+            1,
+            "https://github.com/codescv/kotori/releases/download/ota-latest/ota-manifest.json",
+            false
+        );
+
+        // Stage and confirm 0.1.68 first.
+        manifestHolder[0] = signManifestJson(
+            "dev.kotori.app",
+            "0.1.68",
+            1,
+            "https://github.com/codescv/kotori/releases/download/ota-latest/kotori-web-0.1.68.zip",
+            VibeOtaCrypto.sha256Hex(v68Zip),
+            v68Zip.length
+        );
+        zipHolder[0] = v68Zip;
+        VibeOtaManager m1 = new VibeOtaManager(cfg, mockHttp, null);
+        m1.prepareLaunch();
+        assertEquals("staged", m1.sync().status);
+
+        VibeOtaManager m2 = new VibeOtaManager(cfg, mockHttp, null);
+        assertEquals("0.1.68", m2.prepareLaunch().activeVersion);
+        m2.notifyAppReady();
+
+        // Stage broken 0.1.69 and launch it unconfirmed.
+        manifestHolder[0] = signManifestJson(
+            "dev.kotori.app",
+            "0.1.69",
+            1,
+            "https://github.com/codescv/kotori/releases/download/ota-latest/kotori-web-0.1.69.zip",
+            VibeOtaCrypto.sha256Hex(v69Zip),
+            v69Zip.length
+        );
+        zipHolder[0] = v69Zip;
+        assertEquals("staged", m2.sync().status);
+
+        VibeOtaManager m3 = new VibeOtaManager(cfg, mockHttp, null);
+        VibeOtaManager.LaunchDecision badLaunch = m3.prepareLaunch();
+        assertEquals("0.1.69", badLaunch.activeVersion);
+        assertTrue(badLaunch.needsConfirmation);
+
+        // Rollback from bad 0.1.69 to previous OTA 0.1.68 (unconfirmed).
+        VibeOtaManager.RollbackResult rb = m3.rollbackUnconfirmedLaunch("watchdog-timeout");
+        assertTrue(rb.rolledBack);
+        assertEquals("0.1.68", rb.targetVersion);
+        assertTrue(rb.needsConfirmation);
+        assertFalse(badLaunch.otaDirectory.exists());
+
+        File dir68 = new File(cfg.otaRootDir, "bundles/0.1.68");
+        VibeOtaManager.LaunchDecision onFallback = m3.currentLaunchDecision();
+        assertTrue(onFallback.isOtaActive());
+        assertEquals("0.1.68", onFallback.activeVersion);
+        assertEquals(dir68, onFallback.otaDirectory);
+        assertTrue(onFallback.otaDirectory.isDirectory());
+        assertTrue(onFallback.needsConfirmation);
+        assertEquals("0.1.69", onFallback.rolledBackFromVersion);
+
+        // After notifyAppReady(), needsConfirmation flips to false so recreate will not re-arm watchdog.
+        m3.notifyAppReady();
+        VibeOtaManager.LaunchDecision confirmed = m3.currentLaunchDecision();
+        assertTrue(confirmed.isOtaActive());
+        assertEquals("0.1.68", confirmed.activeVersion);
+        assertEquals(dir68, confirmed.otaDirectory);
+        assertFalse(confirmed.needsConfirmation);
+
+        // resetToBundled() keeps runningOtaDir on disk for this session while next launch uses bundled.
+        m3.resetToBundled();
+        assertTrue(dir68.isDirectory());
+        VibeOtaManager.LaunchDecision afterReset = m3.currentLaunchDecision();
+        assertTrue(afterReset.isOtaActive());
+        assertEquals("0.1.68", afterReset.activeVersion);
+        assertEquals(dir68, afterReset.otaDirectory);
+        assertFalse(afterReset.needsConfirmation);
+
+        VibeOtaManager m4 = new VibeOtaManager(cfg, mockHttp, null);
+        VibeOtaManager.LaunchDecision nextLaunch = m4.prepareLaunch();
+        assertFalse(nextLaunch.isOtaActive());
+        assertEquals("0.1.67", nextLaunch.activeVersion);
+        assertNull(nextLaunch.otaDirectory);
+    }
+
+    @Test
+    public void currentLaunchDecisionFallsBackToBundledWhenRunningDirMissingOnDisk() throws Exception {
+        byte[] v68Zip = makeZip(Collections.singletonMap("index.html", "<html>0.1.68</html>"));
+        final String[] manifestHolder = new String[1];
+        final byte[][] zipHolder = new byte[1][];
+        VibeOtaHttp mockHttp = makeMockHttp(manifestHolder, zipHolder);
+
+        VibeOtaConfig cfg = makeConfig(
+            "0.1.67",
+            1,
+            "https://github.com/codescv/kotori/releases/download/ota-latest/ota-manifest.json",
+            false
+        );
+
+        manifestHolder[0] = signManifestJson(
+            "dev.kotori.app",
+            "0.1.68",
+            1,
+            "https://github.com/codescv/kotori/releases/download/ota-latest/kotori-web-0.1.68.zip",
+            VibeOtaCrypto.sha256Hex(v68Zip),
+            v68Zip.length
+        );
+        zipHolder[0] = v68Zip;
+
+        VibeOtaManager m1 = new VibeOtaManager(cfg, mockHttp, null);
+        m1.prepareLaunch();
+        assertEquals("staged", m1.sync().status);
+
+        VibeOtaManager m2 = new VibeOtaManager(cfg, mockHttp, null);
+        VibeOtaManager.LaunchDecision launched = m2.prepareLaunch();
+        assertEquals("0.1.68", launched.activeVersion);
+        assertNotNull(launched.otaDirectory);
+        assertTrue(launched.otaDirectory.isDirectory());
+
+        // Simulate external deletion of the running OTA bundle directory.
+        VibeOtaManager.deleteRecursively(launched.otaDirectory);
+        assertFalse(launched.otaDirectory.exists());
+
+        VibeOtaManager.LaunchDecision fallback = m2.currentLaunchDecision();
+        assertNull(fallback.otaDirectory);
+        assertFalse(fallback.isOtaActive());
+        assertEquals("0.1.67", fallback.bundledVersion);
+        assertEquals("0.1.67", fallback.activeVersion);
+        assertFalse(fallback.needsConfirmation);
+        assertFalse(m2.getStatus().isOtaActive);
+        assertEquals("0.1.67", m2.getStatus().activeVersion);
+    }
+
+    private static VibeOtaHttp makeMockHttp(String[] manifestHolder, byte[][] zipHolder) {
+        return new VibeOtaHttp() {
+            @Override
+            public String fetchText(String url, VibeOtaConfig config, int maxBytes) {
+                return manifestHolder[0];
+            }
+
+            @Override
+            public long downloadToFile(String url, File targetFile, VibeOtaConfig config, long maxBytes)
+                throws IOException {
+                try (FileOutputStream out = new FileOutputStream(targetFile)) {
+                    out.write(zipHolder[0]);
+                }
+                return zipHolder[0].length;
+            }
+        };
+    }
+
     private VibeOtaConfig makeConfig(String bundledVersion, int bridgeVersion, String manifestUrl, boolean loopback) {
         return new VibeOtaConfig(
             "dev.kotori.app",
@@ -635,6 +947,91 @@ public class VibeOtaManagerTest {
             }
         }
         return baos.toByteArray();
+    }
+
+    /** Builds a minimal stored ZIP with Unix S_IFLNK (0120777) external attributes in the Central Directory. */
+    private static byte[] makeUnixSymlinkZip(String name, String linkTarget) throws IOException {
+        return makeCustomCentralDirZip(name, linkTarget, 0x0800, (3 << 8) | 20, 0xA1FF0000L);
+    }
+
+    /** Builds a minimal stored ZIP with the encrypted general-purpose bit (0x0001) set. */
+    private static byte[] makeEncryptedEntryZip(String name, String content) throws IOException {
+        return makeCustomCentralDirZip(name, content, 0x0801, 20, 0L);
+    }
+
+    private static byte[] makeCustomCentralDirZip(
+        String name,
+        String content,
+        int gpFlags,
+        int versionMadeBy,
+        long externalAttrs
+    ) throws IOException {
+        byte[] nameBytes = name.getBytes(StandardCharsets.UTF_8);
+        byte[] dataBytes = content.getBytes(StandardCharsets.UTF_8);
+        CRC32 crc = new CRC32();
+        crc.update(dataBytes);
+        long crcVal = crc.getValue();
+
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        // Local file header
+        writeLe32(out, 0x04034B50L);
+        writeLe16(out, 20);
+        writeLe16(out, gpFlags);
+        writeLe16(out, 0); // stored
+        writeLe16(out, 0);
+        writeLe16(out, 0x21);
+        writeLe32(out, crcVal);
+        writeLe32(out, dataBytes.length);
+        writeLe32(out, dataBytes.length);
+        writeLe16(out, nameBytes.length);
+        writeLe16(out, 0);
+        out.write(nameBytes);
+        out.write(dataBytes);
+
+        int cdOffset = out.size();
+        // Central directory header
+        writeLe32(out, 0x02014B50L);
+        writeLe16(out, versionMadeBy);
+        writeLe16(out, 20);
+        writeLe16(out, gpFlags);
+        writeLe16(out, 0);
+        writeLe16(out, 0);
+        writeLe16(out, 0x21);
+        writeLe32(out, crcVal);
+        writeLe32(out, dataBytes.length);
+        writeLe32(out, dataBytes.length);
+        writeLe16(out, nameBytes.length);
+        writeLe16(out, 0);
+        writeLe16(out, 0);
+        writeLe16(out, 0);
+        writeLe16(out, 0);
+        writeLe32(out, externalAttrs);
+        writeLe32(out, 0);
+        out.write(nameBytes);
+
+        int cdSize = out.size() - cdOffset;
+        // EOCD
+        writeLe32(out, 0x06054B50L);
+        writeLe16(out, 0);
+        writeLe16(out, 0);
+        writeLe16(out, 1);
+        writeLe16(out, 1);
+        writeLe32(out, cdSize);
+        writeLe32(out, cdOffset);
+        writeLe16(out, 0);
+        return out.toByteArray();
+    }
+
+    private static void writeLe16(ByteArrayOutputStream out, int v) {
+        out.write(v & 0xFF);
+        out.write((v >>> 8) & 0xFF);
+    }
+
+    private static void writeLe32(ByteArrayOutputStream out, long v) {
+        out.write((int) (v & 0xFF));
+        out.write((int) ((v >>> 8) & 0xFF));
+        out.write((int) ((v >>> 16) & 0xFF));
+        out.write((int) ((v >>> 24) & 0xFF));
     }
 
     private static String readUtf8(File file) throws IOException {
