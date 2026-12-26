@@ -110,6 +110,34 @@ public class AndroidManifestTest {
         );
     }
 
+    @Test
+    public void filePathsXml_declaresUpdatesCacheAndPreservesCapacitorCameraPaths() throws Exception {
+        DocumentBuilderFactory dbf = DocumentBuilderFactory.newInstance();
+        File resXmlDir = new File("src/main/res/xml");
+        if (!resXmlDir.isDirectory()) resXmlDir = new File("app/src/main/res/xml");
+
+        Document filePaths = dbf.newDocumentBuilder().parse(new File(resXmlDir, "file_paths.xml"));
+        Element root = filePaths.getDocumentElement();
+
+        boolean hasUpdatesCache = false;
+        boolean hasExternalImages = false;
+        boolean hasCacheImages = false;
+        NodeList cachePaths = root.getElementsByTagName("cache-path");
+        for (int i = 0; i < cachePaths.getLength(); i++) {
+            Element el = (Element) cachePaths.item(i);
+            if ("updates/".equals(el.getAttribute("path"))) hasUpdatesCache = true;
+            if ("my_cache_images".equals(el.getAttribute("name"))) hasCacheImages = true;
+        }
+        NodeList externalPaths = root.getElementsByTagName("external-path");
+        for (int i = 0; i < externalPaths.getLength(); i++) {
+            Element el = (Element) externalPaths.item(i);
+            if ("my_images".equals(el.getAttribute("name"))) hasExternalImages = true;
+        }
+        assertTrue("file_paths.xml must expose cache updates/ for APK FileProvider", hasUpdatesCache);
+        assertTrue("file_paths.xml must preserve my_images for Capacitor BridgeWebChromeClient", hasExternalImages);
+        assertTrue("file_paths.xml must preserve my_cache_images for Capacitor", hasCacheImages);
+    }
+
     private static boolean hasExcludeRule(Element parent, String domain, String path) {
         NodeList excludes = parent.getElementsByTagName("exclude");
         for (int i = 0; i < excludes.getLength(); i++) {

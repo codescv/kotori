@@ -1,17 +1,20 @@
 package dev.kotori.app;
 
+import androidx.annotation.Nullable;
+
 /**
- * v0.1.34 pure-Java (Android-free, unit-testable) state machine for the in-app update
- * "download → verify → install directly" flow.
+ * Pure-Java (Android-free, unit-testable) state machine for the in-app Android APK update
+ * "download -> verify -> install directly" flow.
  *
  * <ul>
- *   <li>{@link #onApkReady}: called as soon as the downloaded APK passed verification (or when the
- *       user re-taps 「安装更新」). Launches the installer immediately when the
- *       "install unknown apps" permission is granted; otherwise records the APK as pending and asks
- *       for {@code ACTION_MANAGE_UNKNOWN_APP_SOURCES}.</li>
- *   <li>{@link #onAppForegrounded}: called from the plugin's {@code handleOnResume}. If an APK is
- *       pending and the permission is now granted, clears the pending flag and launches the
- *       installer automatically — no second tap required.</li>
+ *   <li>{@link #onApkReady}: called once a downloaded APK passes integrity + signing certificate
+ *       verification (or when the user re-taps "Install update"). Launches the system installer
+ *       immediately when the "Install unknown apps" permission is granted and the Activity is
+ *       foregrounded; otherwise stores the APK path as pending.</li>
+ *   <li>{@link #queuePending}: stores a verified APK for automatic foreground launch (e.g. when a
+ *       long download finishes while the app is backgrounded under Android BAL rules).</li>
+ *   <li>{@link #consumePendingIfReady}: atomically checks permission + file existence and consumes
+ *       the pending APK path in a single synchronized step (zero check-then-act race).</li>
  * </ul>
  */
 final class DirectInstallCoordinator {
@@ -21,13 +24,17 @@ final class DirectInstallCoordinator {
         NONE,
         /** Launch the system package installer right away. */
         LAUNCH_INSTALLER,
-        /** Open {@code ACTION_MANAGE_UNKNOWN_APP_SOURCES}; the APK stays pending until resume. */
+        /** Open {@code ACTION_MANAGE_UNKNOWN_APP_SOURCES}; keep the APK pending until resume. */
         REQUEST_PERMISSION
     }
 
-    private volatile String pendingApkPath;
+    interface PathPredicate {
+        boolean test(String apkPath);
+    }
 
-    /** Path of the APK waiting for the unknown-sources permission, or {@code null}. */
+    @Nullable private volatile String pendingApkPath;
+
+    @Nullable
     String getPendingApkPath() {
         return pendingApkPath;
     }
@@ -36,8 +43,10 @@ final class DirectInstallCoordinator {
         return pendingApkPath != null;
     }
 
-    synchronized Action onApkReady(String apkPath, boolean canRequestPackageInstalls) {
-        if (apkPath == null || apkPath.trim().isEmpty()) return Action.NONE;
+    synchronized Action onApkReady(@Nullable String apkPath, boolean canRequestPackageInstalls) {
+        if (apkPath == null || apkPath.trim().isEmpty()) {
+            return Action.NONE;
+        }
         if (canRequestPackageInstalls) {
             pendingApkPath = null;
             return Action.LAUNCH_INSTALLER;
@@ -46,15 +55,42 @@ final class DirectInstallCoordinator {
         return Action.REQUEST_PERMISSION;
     }
 
+    synchronized void queuePending(@Nullable String apkPath) {
+        if (apkPath == null || apkPath.trim().isEmpty()) {
+            return;
+        }
+        pendingApkPath = apkPath;
+    }
+
+    /** Restores a persisted pending APK path only if no newer path is already pending in memory. */
+    synchronized void restorePendingIfEmpty(@Nullable String apkPath) {
+        if (pendingApkPath == null && apkPath != null && !apkPath.trim().isEmpty()) {
+            pendingApkPath = apkPath;
+        }
+    }
+
     /**
-     * @param canRequestPackageInstalls current {@code PackageManager#canRequestPackageInstalls()}
-     * @param pendingFileExists whether {@link #getPendingApkPath()} still exists on disk
+     * Atomically verifies permission and pending file existence and consumes the pending path
+     * inside a single synchronized critical section.
+     *
+     * @return the consumed APK path to launch, or {@code null} if nothing should launch now
      */
-    synchronized Action onAppForegrounded(boolean canRequestPackageInstalls, boolean pendingFileExists) {
-        if (pendingApkPath == null) return Action.NONE;
-        if (!canRequestPackageInstalls) return Action.NONE;
+    @Nullable
+    synchronized String consumePendingIfReady(
+        boolean canRequestPackageInstalls,
+        PathPredicate fileExists
+    ) {
+        String current = pendingApkPath;
+        if (current == null || !canRequestPackageInstalls) {
+            return null;
+        }
         pendingApkPath = null;
-        return pendingFileExists ? Action.LAUNCH_INSTALLER : Action.NONE;
+        return fileExists.test(current) ? current : null;
+    }
+
+    synchronized Action onAppForegrounded(boolean canRequestPackageInstalls, boolean pendingFileExists) {
+        String consumed = consumePendingIfReady(canRequestPackageInstalls, path -> pendingFileExists);
+        return consumed != null ? Action.LAUNCH_INSTALLER : Action.NONE;
     }
 
     synchronized void clearPending() {
