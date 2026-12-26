@@ -107,6 +107,67 @@ describe('manga library', () => {
     expect(await t.host.manga.listVolumes()).toEqual([]);
   });
 
+  it('rejects backslash/POSIX zip-slip, drive prefixes, NUL bytes, and disallowed extensions in CBZ and sibling .mokuro archives', async () => {
+    const t = await makeHost();
+    const evilBytes = new TextEncoder().encode('{"pwn":true}');
+    const craftedZip = zipSync({
+      'a\\..\\..\\..\\..\\VibeOTA\\state.json': evilBytes,
+      'a\\..\\..\\..\\..\\VibeOTA\\001.png': pngHeader(10, 10),
+      '../escape.png': pngHeader(10, 10),
+      '/abs/001.png': pngHeader(10, 10),
+      'C:\\evil\\001.png': pngHeader(10, 10),
+      'Vol\\bad\0.png': pngHeader(10, 10),
+      'Vol/index.html': new TextEncoder().encode('<html></html>'),
+      'Vol/evil.js': new TextEncoder().encode('1'),
+      'Vol/meta.json': evilBytes,
+      '__MACOSX\\Vol\\001.png': pngHeader(10, 10),
+      'Vol\\001.png': pngHeader(800, 1200),
+      'Vol/ch1/002.png': pngHeader(800, 1200),
+    });
+
+    // 1. Direct CBZ import (`importArchive`).
+    const cbz = `${LIB}/Crafted v01.cbz`;
+    await t.fs.writeFile(cbz, craftedZip);
+    const cbzVol = await t.host.manga.importVolume({ path: cbz });
+    const cbzOut = `${t.deps.dataRoot}/manga/${cbzVol.id}`;
+    const cbzPages = await t.host.manga.getPages(cbzVol.id);
+    expect(cbzPages.map((p) => p.relativePath)).toEqual(['Vol/001.png', 'Vol/ch1/002.png']);
+    const cbzFiles = [...t.fs.nodes.entries()]
+      .filter(([path, node]) => node.kind === 'file' && path !== cbz)
+      .map(([path]) => path)
+      .sort();
+    expect(cbzFiles).toEqual([`${cbzOut}/Vol/001.png`, `${cbzOut}/Vol/ch1/002.png`]);
+
+    // 2. Sibling `.cbz` extraction via `.mokuro` import (`importMokuro`).
+    const mokuroPath = `${LIB}/SiblingVol.mokuro`;
+    const siblingCbz = `${LIB}/SiblingVol.cbz`;
+    await t.fs.writeFile(
+      mokuroPath,
+      new TextEncoder().encode(
+        JSON.stringify({
+          version: '0.2.5',
+          title: 'Sibling',
+          volume: 'SiblingVol',
+          pages: [
+            { version: '0.2.5', img_width: 800, img_height: 1200, img_path: '001.png', blocks: [] },
+            { version: '0.2.5', img_width: 800, img_height: 1200, img_path: 'ch1/002.png', blocks: [] },
+          ],
+        }),
+      ),
+    );
+    await t.fs.writeFile(siblingCbz, craftedZip);
+    const mokuroVol = await t.host.manga.importVolume({ path: mokuroPath });
+    expect(mokuroVol).toMatchObject({ kind: 'mokuro', pageCount: 2 });
+    const siblingExtracted = [...t.fs.nodes.entries()]
+      .filter(([path, node]) => node.kind === 'file' && path.startsWith(`${LIB}/SiblingVol/`))
+      .map(([path]) => path)
+      .sort();
+    expect(siblingExtracted).toEqual([`${LIB}/SiblingVol/001.png`, `${LIB}/SiblingVol/ch1/002.png`]);
+    // Confirm nothing was written outside `LIB/SiblingVol` or `cbzOut`.
+    const allFiles = [...t.fs.nodes.entries()].filter(([, node]) => node.kind === 'file').map(([p]) => p);
+    expect(allFiles.some((p) => p.includes('VibeOTA') || p.includes('escape') || p.includes('index.html'))).toBe(false);
+  });
+
   it('imports an image directory and persists reading mode, cover, progress and VLM blocks', async () => {
     const t = await makeHost();
     const dir = `${LIB}/raw/第1巻`;

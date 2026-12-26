@@ -181,6 +181,97 @@ describe('downloads', () => {
     expect(pages[0]?.imageUrl).toContain('/manga/moe/Series_ Vol 01/01_');
   });
 
+  it('mokuro.moe volume: blocks backslash/POSIX zip-slip, drive letters, NUL, and non-image payloads while extracting valid pages', async () => {
+    const mokuro = fixtureText('mokuro-subfolder/Test Manga 第2巻.mokuro');
+    const png = fixtureBytes('mokuro-subfolder/Test Manga 第2巻/001.png');
+    const evilBytes = new TextEncoder().encode('{"activeVersion":"evil"}');
+    const zip = zipSync({
+      'a\\..\\..\\..\\..\\VibeOTA\\state.json': evilBytes,
+      'a\\..\\..\\..\\..\\VibeOTA\\evil.png': png,
+      '../escape.png': png,
+      '/abs/evil.png': png,
+      'C:\\drive\\evil.png': png,
+      'Test Manga 第2巻/bad\0.png': png,
+      'Test Manga 第2巻/index.html': new TextEncoder().encode('<script>alert(1)</script>'),
+      'Test Manga 第2巻/inject.js': new TextEncoder().encode('console.log(1)'),
+      'Test Manga 第2巻/state.json': evilBytes,
+      '__MACOSX\\Test Manga 第2巻\\001.png': png,
+      'Test Manga 第2巻\\001.png': png,
+      'Test Manga 第2巻/002.png': png,
+      'Test Manga 第2巻/003.png': png,
+    });
+    const t = await host((url) =>
+      url.endsWith('.mokuro') ? new Response(mokuro) : new Response(zip.slice(), { headers: { 'content-length': String(zip.length) } }),
+    );
+    const task = await t.host.downloads.start({
+      source: {
+        kind: 'mokuro-moe',
+        volume: {
+          name: 'Test Manga 第2巻',
+          mokuroUrl: 'https://mokuro.moe/manga/T/v2.mokuro',
+          imagesUrl: 'https://mokuro.moe/manga/T/v2.zip',
+          imagesKind: 'archive',
+        },
+      },
+      autoImport: true,
+    });
+    const done = await waitFor(t.host, task.id, 'completed');
+    const volume = await t.host.manga.getVolume(done.importedVolumeId ?? '');
+    expect(volume).toMatchObject({ kind: 'mokuro', pageCount: 3, hasOcr: true });
+
+    const imagesDir = `${t.deps.dataRoot}/manga/moe/Test Manga 第2巻`;
+    const writtenFiles = [...t.fs.nodes.entries()]
+      .filter(([, node]) => node.kind === 'file')
+      .map(([path]) => path)
+      .sort();
+    expect(writtenFiles).toEqual([
+      `${t.deps.dataRoot}/manga/moe/Test Manga 第2巻.mokuro`,
+      `${imagesDir}/001.png`,
+      `${imagesDir}/002.png`,
+      `${imagesDir}/003.png`,
+    ]);
+  });
+
+  it('mokuro.moe volume: preserves nested multi-folder layouts safely when rootPrefix is restored', async () => {
+    const png = fixtureBytes('mokuro-subfolder/Test Manga 第2巻/001.png');
+    const mokuroJson = JSON.stringify({
+      version: '0.2.5',
+      title: 'MultiDir',
+      volume: 'MultiDir v01',
+      pages: [
+        { version: '0.2.5', img_width: 800, img_height: 1200, img_path: 'ch1/001.png', blocks: [] },
+        { version: '0.2.5', img_width: 800, img_height: 1200, img_path: 'ch2/002.png', blocks: [] },
+      ],
+    });
+    const zip = zipSync({
+      'ch1\\001.png': png,
+      'ch2/002.png': png,
+      'ch2\\..\\..\\VibeOTA\\state.json': new TextEncoder().encode('{}'),
+    });
+    const t = await host((url) =>
+      url.endsWith('.mokuro') ? new Response(mokuroJson) : new Response(zip.slice(), { headers: { 'content-length': String(zip.length) } }),
+    );
+    const task = await t.host.downloads.start({
+      source: {
+        kind: 'mokuro-moe',
+        volume: {
+          name: 'MultiDir v01',
+          mokuroUrl: 'https://mokuro.moe/manga/M/v1.mokuro',
+          imagesUrl: 'https://mokuro.moe/manga/M/v1.zip',
+          imagesKind: 'archive',
+        },
+      },
+      autoImport: true,
+    });
+    const done = await waitFor(t.host, task.id, 'completed');
+    const volume = await t.host.manga.getVolume(done.importedVolumeId ?? '');
+    expect(volume).toMatchObject({ kind: 'mokuro', pageCount: 2 });
+    const imagesDir = `${t.deps.dataRoot}/manga/moe/MultiDir v01`;
+    expect(await t.fs.stat(`${imagesDir}/ch1/001.png`)).toBeDefined();
+    expect(await t.fs.stat(`${imagesDir}/ch2/002.png`)).toBeDefined();
+    expect(await t.fs.stat(`${imagesDir}/001.png`)).toBeUndefined();
+  });
+
   it('torrent sources hand the magnet off to an external app (completed) and validate magnets', async () => {
     const openExternal = vi.fn(() => Promise.resolve());
     const t = await host(() => new Response(''), { openExternal });

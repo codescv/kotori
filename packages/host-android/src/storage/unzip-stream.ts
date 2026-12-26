@@ -10,6 +10,7 @@
  * peak memory is roughly one chunk + one entry.
  */
 import { Unzip, UnzipInflate, unzipSync } from 'fflate';
+import { safeZipRelativePath } from '../paths';
 
 export type UnzipFilter = (name: string) => boolean;
 
@@ -26,7 +27,8 @@ function concat(chunks: readonly Uint8Array[], total: number): Uint8Array {
 
 /**
  * Extract entries matching `filter` from a ZIP byte stream. Entries are
- * delivered in archive order; `onEntry` calls run sequentially.
+ * validated with `safeZipRelativePath` (rejecting traversal/absolute/drive/NUL
+ * paths and normalizing `\` to `/`) and delivered sequentially in archive order.
  */
 export async function unzipStream(
   stream: ReadableStream<Uint8Array>,
@@ -37,7 +39,9 @@ export async function unzipStream(
   let failure: unknown;
   let count = 0;
   const unzipper = new Unzip((file) => {
-    if (file.name.endsWith('/') || !filter(file.name)) return;
+    if (file.name.endsWith('/') || file.name.endsWith('\\')) return;
+    const safeName = safeZipRelativePath(file.name);
+    if (safeName === undefined || !filter(safeName)) return;
     const parts: Uint8Array[] = [];
     let size = 0;
     file.ondata = (error, data, final) => {
@@ -50,7 +54,7 @@ export async function unzipStream(
       if (final) {
         const bytes = concat(parts, size);
         count += 1;
-        chain = chain.then(() => onEntry(file.name, bytes)).catch((e: unknown) => {
+        chain = chain.then(() => onEntry(safeName, bytes)).catch((e: unknown) => {
           failure ??= e;
         });
       }
@@ -95,9 +99,20 @@ export async function extractZip(
     });
   } catch (error) {
     console.warn('[kotori:host-android] streaming unzip failed, falling back to in-memory extraction', error);
-    const entries = unzipSync(await readAll(), { filter: (f) => !f.name.endsWith('/') && filter(f.name) && !seen.has(f.name) });
-    for (const [name, data] of Object.entries(entries)) await onEntry(name, data);
-    return seen.size + Object.keys(entries).length;
+    const entries = unzipSync(await readAll(), {
+      filter: (f) => {
+        if (f.name.endsWith('/') || f.name.endsWith('\\')) return false;
+        const safeName = safeZipRelativePath(f.name);
+        return safeName !== undefined && filter(safeName) && !seen.has(safeName);
+      },
+    });
+    for (const [rawName, data] of Object.entries(entries)) {
+      const safeName = safeZipRelativePath(rawName);
+      if (safeName === undefined || seen.has(safeName)) continue;
+      seen.add(safeName);
+      await onEntry(safeName, data);
+    }
+    return seen.size;
   }
 }
 

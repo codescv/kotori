@@ -24,16 +24,14 @@ import {
 } from '../adapters/core';
 import { KeyedDebouncer, stableId, type HostContext } from '../context';
 import type { FsEntry } from '../deps';
-import { basename, dirname, extname, isWithin, joinPath, stem } from '../paths';
+import { basename, dirname, extname, isWithin, joinContainedPath, joinPath, safeArchiveEntryPath, stem } from '../paths';
 import { readText } from '../storage/files';
 import { extractZip } from '../storage/unzip-stream';
 import type { StoredPage, StoredVolume } from '../storage/idb';
 
-/** Page images inside an archive (mirrors core `listArchiveImages`: skips dirs, `__MACOSX`, dot-files). */
+/** Page images inside an archive (mirrors core `listArchiveImages`: rejects unsafe paths, dirs, `__MACOSX`, dot-files). */
 function isArchiveImage(name: string): boolean {
-  const lower = name.toLowerCase();
-  const ext = lower.slice(lower.lastIndexOf('.') + 1);
-  return ARCHIVE_IMAGE_EXTENSIONS.includes(ext) && !lower.startsWith('__macosx/') && !name.split('/').some((seg) => seg.startsWith('.'));
+  return safeArchiveEntryPath(name, ARCHIVE_IMAGE_EXTENSIONS) !== undefined;
 }
 
 const IMAGE_EXT = new Set(['jpg', 'jpeg', 'png', 'webp', 'gif', 'avif', 'bmp']);
@@ -188,7 +186,9 @@ export function createMangaLibrary(ctx: HostContext): MangaLibrary {
           () => deps.fs.readFile(archivePath),
           isArchiveImage,
           async (entryPath, data) => {
-            extractedNames.push(entryPath);
+            const safePath = safeArchiveEntryPath(entryPath, ARCHIVE_IMAGE_EXTENSIONS);
+            if (safePath === undefined) return;
+            extractedNames.push(safePath);
             extractedData.push(data);
           },
         );
@@ -200,7 +200,9 @@ export function createMangaLibrary(ctx: HostContext): MangaLibrary {
         for (let i = 0; i < extractedNames.length; i++) {
           const entryName = extractedNames[i] as string;
           const relOut = sharedTop && firstSeg !== undefined ? entryName.slice(firstSeg.length + 1) : entryName;
-          await deps.fs.writeFile(joinPath(targetDir, relOut), extractedData[i] as Uint8Array);
+          const dest = joinContainedPath(targetDir, relOut);
+          if (dest === undefined) continue;
+          await deps.fs.writeFile(dest, extractedData[i] as Uint8Array);
         }
         root = [volumeName];
         if (firstRel.includes('/')) {
@@ -253,8 +255,12 @@ export function createMangaLibrary(ctx: HostContext): MangaLibrary {
         () => deps.fs.readFile(path),
         isArchiveImage,
         async (entryPath, data) => {
-          await deps.fs.writeFile(joinPath(outDir, entryPath), data);
-          found.push({ path: entryPath, ...(readImageSize(data) ?? { width: 0, height: 0 }) });
+          const safePath = safeArchiveEntryPath(entryPath, ARCHIVE_IMAGE_EXTENSIONS);
+          if (safePath === undefined) return;
+          const dest = joinContainedPath(outDir, safePath);
+          if (dest === undefined) return;
+          await deps.fs.writeFile(dest, data);
+          found.push({ path: safePath, ...(readImageSize(data) ?? { width: 0, height: 0 }) });
         },
       );
       if (found.length === 0) throw new KotoriError('parse', `no images found in ${basename(path)}`);
