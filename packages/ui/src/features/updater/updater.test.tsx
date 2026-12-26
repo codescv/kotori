@@ -130,7 +130,12 @@ describe('updater version & GitHub release parser', () => {
 describe('v0.1.34 Android direct update install (single tap)', () => {
   type Listener = (ev: Record<string, unknown>) => void;
 
-  function installNativePlugin(downloadResult: { installed: boolean; needsPermission?: boolean }) {
+  function installNativePlugin(downloadResult: {
+    installed?: boolean;
+    installerLaunched?: boolean;
+    needsPermission?: boolean;
+    pendingResume?: boolean;
+  }) {
     const listeners = new Map<string, Listener[]>();
     const plugin = {
       downloadAndInstallApk: vi.fn(async () => {
@@ -202,6 +207,8 @@ describe('v0.1.34 Android direct update install (single tap)', () => {
     expect(plugin.downloadAndInstallApk).toHaveBeenCalledWith({
       url: 'https://github.com/codescv/kotori/releases/download/v9.9.9/kotori-9.9.9-android.apk',
       version: '9.9.9',
+      expectedSize: 5120000,
+      apkName: 'kotori-9.9.9-android.apk',
     });
     // Installer is launched natively inside downloadAndInstallApk: no second native call needed.
     expect(plugin.installApkFile).not.toHaveBeenCalled();
@@ -248,6 +255,54 @@ describe('v0.1.34 Android direct update install (single tap)', () => {
     handleApkInstallResumed({ installed: false, error: 'boom' });
     expect(useUpdateStore.getState().needsPermission).toBe(false);
     expect(useUpdateStore.getState().status).toBe('ready-to-install');
+  });
+
+  it('keeps apkInstallResumed watcher attached on BAL pendingResume and passes optional sha256SumsUrl', async () => {
+    const { plugin, emit, listeners } = installNativePlugin({
+      installed: false,
+      installerLaunched: false,
+      needsPermission: false,
+      pendingResume: true,
+    });
+    const host = createMockPlatformHost({ latencyMs: 0 });
+    seedAvailableRelease();
+    useUpdateStore.setState({
+      release: {
+        ...useUpdateStore.getState().release!,
+        sha256SumsUrl: 'https://github.com/codescv/kotori/releases/download/v9.9.9/SHA256SUMS.txt',
+      },
+    });
+    render(
+      <HostProvider host={host}>
+        <UpdateSection />
+      </HostProvider>,
+    );
+
+    fireEvent.click(screen.getByTestId('download-update-btn'));
+    await waitFor(() => expect(useUpdateStore.getState().status).toBe('ready-to-install'));
+
+    expect(plugin.downloadAndInstallApk).toHaveBeenCalledWith({
+      url: 'https://github.com/codescv/kotori/releases/download/v9.9.9/kotori-9.9.9-android.apk',
+      version: '9.9.9',
+      expectedSize: 5120000,
+      apkName: 'kotori-9.9.9-android.apk',
+      sha256SumsUrl: 'https://github.com/codescv/kotori/releases/download/v9.9.9/SHA256SUMS.txt',
+    });
+    expect(useUpdateStore.getState().pendingResume).toBe(true);
+    expect(useUpdateStore.getState().installerLaunched).toBe(false);
+    expect(listeners.get('apkInstallResumed')?.length).toBe(1);
+
+    act(() =>
+      emit('apkInstallResumed', {
+        filePath: '/cache/updates/kotori-9.9.9.apk',
+        installerLaunched: true,
+        installed: true,
+      }),
+    );
+    expect(useUpdateStore.getState().pendingResume).toBe(false);
+    expect(useUpdateStore.getState().installerLaunched).toBe(true);
+    await waitFor(() => expect(listeners.get('apkInstallResumed')?.length ?? 0).toBe(0));
+    await host.dispose();
   });
 });
 

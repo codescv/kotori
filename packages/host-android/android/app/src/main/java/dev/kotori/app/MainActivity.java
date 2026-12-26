@@ -35,6 +35,7 @@ public class MainActivity extends BridgeActivity {
     private float safeBottomDp = 0f;
     private float safeLeftDp = 0f;
     private boolean immersive = false;
+    private volatile boolean activityResumed = false;
     private OrientationEventListener portraitUnlockListener;
     private Runnable portraitUnlockFallbackRunnable;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
@@ -55,6 +56,10 @@ public class MainActivity extends BridgeActivity {
         },
         this::handleOtaWatchdogTimeout
     );
+
+    public boolean isActivityResumed() {
+        return activityResumed && !isFinishing() && !isDestroyed();
+    }
 
     @Override
     public void onCreate(Bundle savedInstanceState) {
@@ -94,6 +99,8 @@ public class MainActivity extends BridgeActivity {
                 KotoriOtaRuntime.getManager(getApplicationContext()).getConfig().watchdogTimeoutMs
             );
         }
+
+        KotoriTorrentPlugin.cleanupStaleUpdateFiles(this);
 
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
             @Override
@@ -205,10 +212,18 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onResume() {
         super.onResume();
+        activityResumed = true;
         if (getWindow() != null) {
             ViewCompat.requestApplyInsets(getWindow().getDecorView());
         }
         syncSafeAreaCssVars();
+        KotoriTorrentPlugin.resumePendingApkInstall(this);
+    }
+
+    @Override
+    public void onPause() {
+        activityResumed = false;
+        super.onPause();
     }
 
     @Override

@@ -80,4 +80,29 @@ public class DirectInstallCoordinatorTest {
         c.clearPending();
         assertFalse(c.hasPending());
     }
+
+    @Test
+    public void queuePendingRestoreAndAtomicConsume() {
+        DirectInstallCoordinator c = new DirectInstallCoordinator();
+        c.queuePending(APK);
+        assertTrue(c.hasPending());
+        assertEquals(APK, c.getPendingApkPath());
+
+        // Restore does not overwrite an existing in-memory pending path
+        c.restorePendingIfEmpty("/data/user/0/dev.kotori.app/cache/updates/kotori-0.1.33.apk");
+        assertEquals(APK, c.getPendingApkPath());
+
+        // Permission still missing -> nothing consumed and pending preserved
+        assertNull(c.consumePendingIfReady(false, p -> true));
+        assertTrue(c.hasPending());
+
+        // Permission granted & file present -> consumed atomically once
+        assertEquals(APK, c.consumePendingIfReady(true, p -> p.endsWith("0.1.34.apk")));
+        assertFalse(c.hasPending());
+        assertNull(c.consumePendingIfReady(true, p -> true));
+
+        // Restore works when empty (e.g. after Android 11+ permission-toggle process kill)
+        c.restorePendingIfEmpty(APK);
+        assertEquals(APK, c.getPendingApkPath());
+    }
 }

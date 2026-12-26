@@ -24,6 +24,28 @@ export const GITHUB_RELEASES_LIST_URL = 'https://api.github.com/repos/codescv/ko
 export const GITHUB_RELEASES_ATOM_URL = 'https://github.com/codescv/kotori/releases.atom';
 export const GITHUB_RELEASES_HTML_URL = 'https://github.com/codescv/kotori/releases';
 
+export const ALLOWED_RELEASE_DOWNLOAD_HOSTS: readonly string[] = [
+  'github.com',
+  'api.github.com',
+  'objects.githubusercontent.com',
+  'release-assets.githubusercontent.com',
+  'github-releases.githubusercontent.com',
+];
+
+/** Validates that a GitHub release/asset URL uses HTTPS on port 443 with no credentials on an allowlisted host. */
+export function isAllowedGithubReleaseUrl(rawUrl: string): boolean {
+  if (/[\r\n]/.test(rawUrl)) return false;
+  try {
+    const u = new URL(rawUrl.trim());
+    if (u.protocol !== 'https:') return false;
+    if (u.username || u.password) return false;
+    if (u.port && u.port !== '443') return false;
+    return ALLOWED_RELEASE_DOWNLOAD_HOSTS.includes(u.hostname.toLowerCase());
+  } catch {
+    return false;
+  }
+}
+
 export interface ReleaseInfo {
   readonly tagName: string;
   readonly version: string;
@@ -34,6 +56,7 @@ export interface ReleaseInfo {
   readonly apkUrl?: string;
   readonly apkName?: string;
   readonly apkSizeBytes?: number;
+  readonly sha256SumsUrl?: string;
 }
 
 export type UpdateStatus =
@@ -54,6 +77,8 @@ export interface UpdateState {
   readonly totalBytes: number;
   readonly downloadedFilePath?: string | undefined;
   readonly needsPermission?: boolean | undefined;
+  readonly installerLaunched?: boolean | undefined;
+  readonly pendingResume?: boolean | undefined;
   readonly error?: string | undefined;
   readonly dismissedTag?: string | undefined;
   readonly lastCheckedAt?: number | undefined;
@@ -71,17 +96,27 @@ interface NativeUpdaterPlugin {
   downloadAndInstallApk?(options: {
     url: string;
     version: string;
+    expectedSize?: number;
+    apkName?: string;
+    sha256SumsUrl?: string;
   }): Promise<{
     filePath: string;
     sizeBytes: number;
-    installed: boolean;
+    sha256?: string;
+    installed?: boolean;
+    installerLaunched?: boolean;
     needsPermission?: boolean;
+    pendingResume?: boolean;
   }>;
   installApkFile?(options: {
     filePath: string;
   }): Promise<{
-    installed: boolean;
+    filePath?: string;
+    sizeBytes?: number;
+    installed?: boolean;
+    installerLaunched?: boolean;
     needsPermission?: boolean;
+    pendingResume?: boolean;
   }>;
   addListener?(
     eventName: 'apkDownloadProgress',
@@ -93,10 +128,11 @@ interface NativeUpdaterPlugin {
   ): Promise<{ remove: () => Promise<void> }>;
 }
 
-/** Native `apkInstallResumed` event: the pending install auto-resumed after permission was granted. */
+/** Native `apkInstallResumed` event: the pending install auto-resumed after permission or foreground return. */
 export interface ApkInstallResumedEvent {
   readonly filePath?: string;
   readonly installed?: boolean;
+  readonly installerLaunched?: boolean;
   readonly error?: string;
 }
 
@@ -207,14 +243,18 @@ export function parseGithubReleaseJson(data: unknown): ReleaseInfo | undefined {
   const title = typeof rel.name === 'string' && rel.name.trim() !== '' ? rel.name.trim() : tagName;
   const notes = typeof rel.body === 'string' ? rel.body.trim() : '';
   const publishedAt = typeof rel.published_at === 'string' ? rel.published_at : '';
-  const htmlUrl =
+  const rawHtmlUrl =
     typeof rel.html_url === 'string' && rel.html_url.trim() !== ''
       ? rel.html_url.trim()
       : `${GITHUB_RELEASES_HTML_URL}/tag/${tagName}`;
+  const htmlUrl = isAllowedGithubReleaseUrl(rawHtmlUrl)
+    ? rawHtmlUrl
+    : `${GITHUB_RELEASES_HTML_URL}/tag/${encodeURIComponent(tagName)}`;
 
   let apkUrl: string | undefined;
   let apkName: string | undefined;
   let apkSizeBytes: number | undefined;
+  let sha256SumsUrl: string | undefined;
 
   if (Array.isArray(rel.assets)) {
     const assets = rel.assets as GithubAssetJson[];
@@ -222,7 +262,8 @@ export function parseGithubReleaseJson(data: unknown): ReleaseInfo | undefined {
       (a) =>
         typeof a?.name === 'string' &&
         a.name.toLowerCase().endsWith('.apk') &&
-        typeof a?.browser_download_url === 'string',
+        typeof a?.browser_download_url === 'string' &&
+        isAllowedGithubReleaseUrl(a.browser_download_url),
     );
     const preferred =
       apkAssets.find((a) => String(a.name).toLowerCase().includes('android')) ?? apkAssets[0];
@@ -230,6 +271,17 @@ export function parseGithubReleaseJson(data: unknown): ReleaseInfo | undefined {
       apkUrl = preferred.browser_download_url;
       apkName = typeof preferred.name === 'string' ? preferred.name : undefined;
       apkSizeBytes = typeof preferred.size === 'number' && preferred.size > 0 ? preferred.size : undefined;
+    }
+
+    const sumsAsset = assets.find(
+      (a) =>
+        typeof a?.name === 'string' &&
+        /^sha256sums(\.txt)?$/i.test(a.name.trim()) &&
+        typeof a?.browser_download_url === 'string' &&
+        isAllowedGithubReleaseUrl(a.browser_download_url),
+    );
+    if (sumsAsset && typeof sumsAsset.browser_download_url === 'string') {
+      sha256SumsUrl = sumsAsset.browser_download_url;
     }
   }
 
@@ -243,6 +295,7 @@ export function parseGithubReleaseJson(data: unknown): ReleaseInfo | undefined {
     ...(apkUrl ? { apkUrl } : {}),
     ...(apkName ? { apkName } : {}),
     ...(apkSizeBytes !== undefined ? { apkSizeBytes } : {}),
+    ...(sha256SumsUrl ? { sha256SumsUrl } : {}),
   };
 }
 
@@ -279,7 +332,10 @@ export function parseGithubReleasesAtom(xml: string): ReleaseInfo | undefined {
       .replace(/<[^>]+>/g, ' ')
       .replace(/\s+/g, ' ')
       .trim();
-    const htmlUrl = linkMatch?.[1] ?? `${GITHUB_RELEASES_HTML_URL}/tag/${rawTag}`;
+    const rawHtmlUrl = linkMatch?.[1] ?? `${GITHUB_RELEASES_HTML_URL}/tag/${rawTag}`;
+    const htmlUrl = isAllowedGithubReleaseUrl(rawHtmlUrl)
+      ? rawHtmlUrl
+      : `${GITHUB_RELEASES_HTML_URL}/tag/${encodeURIComponent(rawTag)}`;
     const apkName = `kotori-${version}-android.apk`;
     const apkUrl = `${GITHUB_RELEASES_HTML_URL}/download/${rawTag}/${apkName}`;
     return {
@@ -404,8 +460,8 @@ export const useUpdateStore = create<UpdateState>((set, get) => ({
 
   async downloadUpdate(host) {
     const t = getCurrentTranslator();
-    const { release } = get();
-    if (!release) return;
+    const { release, status } = get();
+    if (!release || status === 'downloading') return;
     const nativePlugin = getNativeUpdaterPlugin();
     if (nativePlugin?.downloadAndInstallApk && release.apkUrl) {
       set({
@@ -415,7 +471,13 @@ export const useUpdateStore = create<UpdateState>((set, get) => ({
         totalBytes: release.apkSizeBytes ?? 0,
         error: undefined,
         needsPermission: false,
+        installerLaunched: false,
+        pendingResume: false,
       });
+      stopWatchingInstallResumed();
+      // Attach before calling native so a fast return from unknown-apps Settings or a
+      // backgrounded BAL resume cannot emit `apkInstallResumed` before JS is subscribed.
+      watchInstallResumed(nativePlugin);
       let listenerHandle: { remove: () => Promise<void> } | undefined;
       try {
         if (nativePlugin.addListener) {
@@ -430,20 +492,34 @@ export const useUpdateStore = create<UpdateState>((set, get) => ({
         const res = await nativePlugin.downloadAndInstallApk({
           url: release.apkUrl,
           version: release.version,
+          ...(release.apkSizeBytes !== undefined ? { expectedSize: release.apkSizeBytes } : {}),
+          ...(release.apkName ? { apkName: release.apkName } : {}),
+          ...(release.sha256SumsUrl ? { sha256SumsUrl: release.sha256SumsUrl } : {}),
         });
+        const needsPermission = Boolean(res.needsPermission);
+        const pendingResume = Boolean(res.pendingResume);
+        const rawLaunched =
+          res.installerLaunched !== undefined ? Boolean(res.installerLaunched) : Boolean(res.installed);
+        const installerLaunched = rawLaunched && !needsPermission && !pendingResume;
         set({
           status: 'ready-to-install',
           progressPercent: 100,
           downloadedFilePath: res.filePath,
-          needsPermission: Boolean(res.needsPermission),
+          needsPermission,
+          installerLaunched,
+          pendingResume,
         });
-        if (res.needsPermission) {
-          watchInstallResumed(nativePlugin);
-          showSnackbar(t('updater.permissionSnackbar'), { tone: 'info' });
-        } else {
+        if (installerLaunched) {
+          stopWatchingInstallResumed();
           showSnackbar(t('updater.downloadDoneLaunching', { version: release.version }), { tone: 'info' });
+        } else {
+          watchInstallResumed(nativePlugin);
+          if (needsPermission) {
+            showSnackbar(t('updater.permissionSnackbar'), { tone: 'info' });
+          }
         }
       } catch (e) {
+        stopWatchingInstallResumed();
         const msg = e instanceof Error ? e.message : String(e);
         set({ status: 'error', error: msg });
         showSnackbar(t('updater.downloadFailed', { message: msg }), { tone: 'error' });
@@ -457,7 +533,11 @@ export const useUpdateStore = create<UpdateState>((set, get) => ({
 
     // Desktop / Web or Android fallback: open APK direct URL or release page via host.files.openExternal
     const targetUrl =
-      host.info.os === 'android' && release.apkUrl ? release.apkUrl : release.htmlUrl || GITHUB_RELEASES_HTML_URL;
+      host.info.os === 'android' && release.apkUrl && isAllowedGithubReleaseUrl(release.apkUrl)
+        ? release.apkUrl
+        : isAllowedGithubReleaseUrl(release.htmlUrl)
+          ? release.htmlUrl
+          : GITHUB_RELEASES_HTML_URL;
     try {
       if (host.files.openExternal) {
         await host.files.openExternal(targetUrl);
@@ -475,17 +555,30 @@ export const useUpdateStore = create<UpdateState>((set, get) => ({
     const { downloadedFilePath, release } = get();
     const nativePlugin = getNativeUpdaterPlugin();
     if (nativePlugin?.installApkFile && downloadedFilePath) {
+      stopWatchingInstallResumed();
+      watchInstallResumed(nativePlugin);
       try {
         const res = await nativePlugin.installApkFile({ filePath: downloadedFilePath });
-        set({ needsPermission: Boolean(res.needsPermission) });
-        if (res.needsPermission) {
+        const needsPermission = Boolean(res.needsPermission);
+        const pendingResume = Boolean(res.pendingResume);
+        const rawLaunched =
+          res.installerLaunched !== undefined ? Boolean(res.installerLaunched) : Boolean(res.installed);
+        const installerLaunched = rawLaunched && !needsPermission && !pendingResume;
+        set({ needsPermission, installerLaunched, pendingResume });
+        if (installerLaunched) {
+          stopWatchingInstallResumed();
+          if (release) {
+            showSnackbar(t('updater.launchingInstaller', { version: release.version }), { tone: 'info' });
+          }
+        } else {
           watchInstallResumed(nativePlugin);
-          showSnackbar(t('updater.permissionSnackbar'), { tone: 'info' });
-        } else if (release) {
-          showSnackbar(t('updater.launchingInstaller', { version: release.version }), { tone: 'info' });
+          if (needsPermission) {
+            showSnackbar(t('updater.permissionSnackbar'), { tone: 'info' });
+          }
         }
         return;
       } catch (e) {
+        stopWatchingInstallResumed();
         showSnackbar(e instanceof Error ? e.message : String(e), { tone: 'error' });
       }
     }
@@ -509,6 +602,8 @@ export const useUpdateStore = create<UpdateState>((set, get) => ({
       totalBytes: 0,
       downloadedFilePath: undefined,
       needsPermission: undefined,
+      installerLaunched: undefined,
+      pendingResume: undefined,
       error: undefined,
       dismissedTag: undefined,
     });
@@ -517,22 +612,33 @@ export const useUpdateStore = create<UpdateState>((set, get) => ({
 
 /**
  * Subscribe (once) to the native `apkInstallResumed` event fired from
- * `KotoriTorrentPlugin.handleOnResume()` after the user granted "install unknown
- * apps" and returned: the installer was launched automatically, so the UI drops
- * its "needs permission" hint while keeping 「安装更新」 as a re-trigger.
+ * `KotoriTorrentPlugin.resumePendingApkInstall()` after the user granted "install unknown
+ * apps" or returned to foreground after a backgrounded download: the installer was launched
+ * automatically, so the UI drops its pending/permission state while keeping 「安装更新」 as a
+ * re-trigger.
  */
 export function handleApkInstallResumed(event: ApkInstallResumedEvent): void {
   const t = getCurrentTranslator();
   const state = useUpdateStore.getState();
-  if (event.installed === false) {
-    useUpdateStore.setState({ needsPermission: false });
+  const launched =
+    event.installerLaunched !== undefined ? event.installerLaunched : event.installed !== false;
+  if (!launched) {
+    useUpdateStore.setState({
+      needsPermission: false,
+      pendingResume: false,
+      installerLaunched: false,
+    });
+    stopWatchingInstallResumed();
     showSnackbar(t('updater.resumeFailed', { message: event.error ?? t('updater.unknownError') }), { tone: 'error' });
     return;
   }
   useUpdateStore.setState({
     needsPermission: false,
+    pendingResume: false,
+    installerLaunched: true,
     ...(event.filePath ? { downloadedFilePath: event.filePath } : {}),
   });
+  stopWatchingInstallResumed();
   const version = state.release?.version;
   showSnackbar(version ? t('updater.resumedInstallingVersion', { version }) : t('updater.resumedInstalling'), {
     tone: 'info',

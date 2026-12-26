@@ -1,10 +1,12 @@
 package dev.kotori.app;
 
+import android.app.Activity;
 import android.content.ActivityNotFoundException;
 import android.content.ClipData;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
@@ -20,6 +22,7 @@ import android.util.Base64;
 import android.speech.tts.TextToSpeech;
 import android.speech.tts.UtteranceProgressListener;
 import android.speech.tts.Voice;
+import androidx.annotation.Nullable;
 import androidx.core.content.FileProvider;
 import androidx.core.content.pm.PackageInfoCompat;
 import com.getcapacitor.JSArray;
@@ -72,6 +75,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import org.json.JSONException;
+import org.json.JSONObject;
 
 /**
  * Native Android BitTorrent engine & external intent launcher for Kotori.
@@ -109,10 +113,19 @@ public class KotoriTorrentPlugin extends Plugin {
         ICON_ALIASES = Collections.unmodifiableMap(m);
     }
 
+    private static final String UPDATER_PREFS = "kotori_updater";
+    private static final String KEY_PENDING_APK_PATH = "pending_apk_path";
+    private static final String KEY_PENDING_APK_SAVED_AT = "pending_apk_saved_at";
+    private static final long PENDING_APK_TTL_MS = 30L * 60L * 1000L;
+
+    private static final ExecutorService STATIC_IO = Executors.newCachedThreadPool();
+    private static final DirectInstallCoordinator DIRECT_INSTALL = new DirectInstallCoordinator();
+    private static final AtomicBoolean APK_DOWNLOAD_IN_FLIGHT = new AtomicBoolean(false);
+    @Nullable private static volatile KotoriTorrentPlugin activeInstance;
+
     private final ExecutorService executor = Executors.newCachedThreadPool();
     private final Map<String, TorrentSession> sessions = new ConcurrentHashMap<>();
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
-    private final DirectInstallCoordinator directInstallCoordinator = new DirectInstallCoordinator();
 
     // --- Japanese TTS (Android System WebView has no working window.speechSynthesis) ---
     private static final String ONLINE_TTS_URL = "https://translate.googleapis.com/translate_tts?ie=UTF-8&client=tw-ob&tl=";
@@ -191,6 +204,7 @@ public class KotoriTorrentPlugin extends Plugin {
     @Override
     public void load() {
         super.load();
+        activeInstance = this;
         KotoriDiagLog.shared().record("APP", "KotoriTorrentPlugin loaded");
     }
 
@@ -1228,246 +1242,429 @@ public class KotoriTorrentPlugin extends Plugin {
         ttsInitFailed = false;
         ttsJapaneseSupported = false;
         ttsCurrentLang = null;
+        if (activeInstance == this) {
+            activeInstance = null;
+        }
         super.handleOnDestroy();
     }
 
     /**
-     * Download a release APK to the app cache directory with live progress events
-     * (`apkDownloadProgress`), verify it (size + ZIP magic) and immediately launch the
-     * Android system package installer via `FileProvider` in the same tap. When the
-     * "install unknown apps" permission is missing, the settings screen is opened and the
-     * install auto-resumes from {@link #handleOnResume()} once granted (v0.1.34).
+     * Streams a GitHub Release APK into {@code <cacheDir>/updates/kotori-<version>.apk} via
+     * atomic unique-{@code .tmp} rename under a single-flight guard, following up to 5 HTTPS
+     * redirects on allowlisted GitHub hosts, emitting thread-safe {@code apkDownloadProgress}
+     * events, verifying ZIP/APK structure + optional {@code SHA256SUMS.txt} + packageName /
+     * versionCode + installed signing certificate match, and launching the system installer on the
+     * main thread (or persisting pending resume across backgrounding / Android 11+ permission
+     * process death).
      */
     @PluginMethod
     public void downloadAndInstallApk(PluginCall call) {
-        final String url = call.getString("url", "");
+        final String rawUrl = call.getString("url", "");
         final String version = call.getString("version", "latest");
-        if (url == null || url.trim().isEmpty()) {
-            call.reject("Missing APK download URL");
+        final long expectedSize = safeLong(call, "expectedSize", -1L);
+        final String sha256SumsUrl = call.getString("sha256SumsUrl");
+        final String apkName = call.getString("apkName");
+        if (rawUrl == null || rawUrl.trim().isEmpty()) {
+            call.reject("Missing APK download URL", "invalid-argument");
             return;
         }
+        if (!APK_DOWNLOAD_IN_FLIGHT.compareAndSet(false, true)) {
+            call.reject("An APK update download is already in progress", "in-progress");
+            return;
+        }
+
+        final Context appCtx = getContext().getApplicationContext();
         executor.execute(() -> {
             try {
-                File updatesDir = new File(getContext().getCacheDir(), "updates");
-                if (!updatesDir.exists()) {
-                    updatesDir.mkdirs();
-                }
-                String safeVer = version.replaceAll("[^a-zA-Z0-9._-]", "_");
-                File apkFile = new File(updatesDir, "kotori-" + safeVer + ".apk");
-                File tmpFile = new File(updatesDir, "kotori-" + safeVer + ".apk.tmp");
-
-                HttpURLConnection conn = null;
-                String currentUrl = url.trim();
-                for (int redirect = 0; redirect < 6; redirect++) {
-                    conn = (HttpURLConnection) new URL(currentUrl).openConnection();
-                    conn.setInstanceFollowRedirects(false);
-                    conn.setConnectTimeout(15000);
-                    conn.setReadTimeout(60000);
-                    conn.setRequestProperty("User-Agent", "Kotori-Updater/1.0");
-                    conn.setRequestProperty(
-                        "Accept",
-                        "application/octet-stream, application/vnd.android.package-archive, */*"
-                    );
-                    conn.setRequestProperty("Accept-Encoding", "identity");
-                    int status = conn.getResponseCode();
-                    if (status == HttpURLConnection.HTTP_MOVED_TEMP
-                        || status == HttpURLConnection.HTTP_MOVED_PERM
-                        || status == HttpURLConnection.HTTP_SEE_OTHER
-                        || status == 307
-                        || status == 308) {
-                        String loc = conn.getHeaderField("Location");
-                        conn.disconnect();
-                        if (loc == null || loc.isEmpty()) {
-                            throw new Exception("Redirect with empty Location header");
-                        }
-                        currentUrl = new URL(new URL(currentUrl), loc).toString();
-                        continue;
+                KotoriDiagLog.shared().record("UPDATE", "downloading APK v=" + version);
+                File updatesDir = new File(appCtx.getCacheDir(), "updates");
+                ApkUpdaterSupport support = new ApkUpdaterSupport();
+                ApkUpdaterSupport.DownloadResult res = support.downloadAndVerifyApk(
+                    updatesDir,
+                    rawUrl.trim(),
+                    version,
+                    expectedSize,
+                    null,
+                    sha256SumsUrl,
+                    apkName,
+                    tmpFile -> ApkSignatureValidator.validate(appCtx, tmpFile),
+                    (downloadedBytes, totalBytes, percent) -> {
+                        JSObject progress = new JSObject();
+                        progress.put("downloadedBytes", downloadedBytes);
+                        progress.put("totalBytes", totalBytes);
+                        progress.put("percent", percent);
+                        notifyListenersSafe("apkDownloadProgress", progress);
                     }
-                    if (status < 200 || status >= 300) {
-                        conn.disconnect();
-                        throw new Exception("HTTP " + status + " when downloading APK");
+                );
+
+                mainHandler.post(() -> {
+                    try {
+                        InstallLaunchOutcome outcome =
+                            launchApkInstallerOnMainThread(appCtx, getActivity(), res.apkFile);
+                        KotoriDiagLog.shared().record(
+                            "UPDATE",
+                            "verified APK bytes=" + res.sizeBytes
+                                + " launched=" + outcome.installerLaunched
+                                + " needsPermission=" + outcome.needsPermission
+                                + " pendingResume=" + outcome.pendingResume
+                        );
+                        JSObject ret = new JSObject();
+                        ret.put("filePath", res.apkFile.getAbsolutePath());
+                        ret.put("sizeBytes", res.sizeBytes);
+                        ret.put("sha256", res.sha256Hex);
+                        ret.put("installerLaunched", outcome.installerLaunched);
+                        ret.put("installed", outcome.installerLaunched);
+                        ret.put("needsPermission", outcome.needsPermission);
+                        ret.put("pendingResume", outcome.pendingResume);
+                        call.resolve(ret);
+                    } catch (Exception e) {
+                        KotoriDiagLog.shared().record("UPDATE", "installer launch failed: " + e.getMessage());
+                        call.reject("Failed to launch APK installer: " + e.getMessage(), "update-failed", e);
                     }
-                    break;
-                }
-                if (conn == null) {
-                    throw new Exception("Failed to open connection");
-                }
-
-                long totalBytes = conn.getContentLengthLong();
-                long downloadedBytes = 0;
-                long lastNotifyMs = 0;
-
-                try (InputStream in = conn.getInputStream();
-                     FileOutputStream out = new FileOutputStream(tmpFile)) {
-                    byte[] buf = new byte[32768];
-                    int n;
-                    while ((n = in.read(buf)) >= 0) {
-                        out.write(buf, 0, n);
-                        downloadedBytes += n;
-                        long now = System.currentTimeMillis();
-                        if (now - lastNotifyMs >= 250 || (totalBytes > 0 && downloadedBytes >= totalBytes)) {
-                            lastNotifyMs = now;
-                            JSObject progress = new JSObject();
-                            progress.put("downloadedBytes", downloadedBytes);
-                            progress.put("totalBytes", totalBytes);
-                            progress.put(
-                                "percent",
-                                totalBytes > 0
-                                    ? Math.min(100, (int) ((downloadedBytes * 100L) / totalBytes))
-                                    : -1
-                            );
-                            notifyListeners("apkDownloadProgress", progress);
-                        }
-                    }
-                    out.flush();
-                } finally {
-                    conn.disconnect();
-                }
-
-                if (tmpFile.length() < 1024) {
-                    tmpFile.delete();
-                    throw new Exception("Downloaded file is too small (" + downloadedBytes + " bytes)");
-                }
-                try (FileInputStream checkIn = new FileInputStream(tmpFile)) {
-                    byte[] magic = new byte[4];
-                    if (checkIn.read(magic) != 4
-                        || magic[0] != 0x50
-                        || magic[1] != 0x4B
-                        || magic[2] != 0x03
-                        || magic[3] != 0x04) {
-                        tmpFile.delete();
-                        throw new Exception("Downloaded file is not a valid APK package");
-                    }
-                }
-                if (apkFile.exists()) {
-                    apkFile.delete();
-                }
-                if (!tmpFile.renameTo(apkFile)) {
-                    throw new Exception("Failed to finalize downloaded APK file");
-                }
-
-                boolean launched = launchApkInstaller(apkFile);
-                JSObject ret = new JSObject();
-                ret.put("filePath", apkFile.getAbsolutePath());
-                ret.put("sizeBytes", apkFile.length());
-                ret.put("installed", launched);
-                ret.put("needsPermission", !launched);
-                call.resolve(ret);
+                });
             } catch (Exception e) {
-                call.reject("APK download failed: " + e.getMessage(), e);
+                KotoriDiagLog.shared().record("UPDATE", "downloadAndInstallApk failed: " + e.getMessage());
+                call.reject("APK download failed: " + e.getMessage(), "update-failed", e);
+            } finally {
+                APK_DOWNLOAD_IN_FLIGHT.set(false);
             }
         });
     }
 
     /**
-     * Re-trigger the Android package installer for an already-downloaded APK file
-     * (e.g. after the user grants "Install unknown apps" permission).
+     * Re-triggers the Android package installer for an already-downloaded cached APK inside
+     * {@code <cacheDir>/updates/}, re-verifying canonical path confinement and signing certs.
      */
     @PluginMethod
     public void installApkFile(PluginCall call) {
-        String filePath = call.getString("filePath", "");
+        final String filePath = call.getString("filePath", "");
         if (filePath == null || filePath.trim().isEmpty()) {
-            call.reject("Missing filePath");
+            call.reject("Missing filePath", "invalid-argument");
             return;
         }
-        File apkFile = new File(filePath);
-        if (!apkFile.exists()) {
-            call.reject("APK file not found: " + filePath);
-            return;
-        }
-        try {
-            boolean launched = launchApkInstaller(apkFile);
-            JSObject ret = new JSObject();
-            ret.put("installed", launched);
-            ret.put("needsPermission", !launched);
-            call.resolve(ret);
-        } catch (Exception e) {
-            call.reject("Failed to launch APK installer: " + e.getMessage(), e);
-        }
+        final Context appCtx = getContext().getApplicationContext();
+        executor.execute(() -> {
+            try {
+                File updatesDir = new File(appCtx.getCacheDir(), "updates");
+                File apkFile = ApkUpdaterSupport.resolveSafeCachedApk(updatesDir, filePath);
+                if (apkFile == null) {
+                    call.reject("APK file not found in updates cache", "not-found");
+                    return;
+                }
+                ApkSignatureValidator.validate(appCtx, apkFile);
+                mainHandler.post(() -> {
+                    try {
+                        InstallLaunchOutcome outcome =
+                            launchApkInstallerOnMainThread(appCtx, getActivity(), apkFile);
+                        JSObject ret = new JSObject();
+                        ret.put("filePath", apkFile.getAbsolutePath());
+                        ret.put("sizeBytes", apkFile.length());
+                        ret.put("installerLaunched", outcome.installerLaunched);
+                        ret.put("installed", outcome.installerLaunched);
+                        ret.put("needsPermission", outcome.needsPermission);
+                        ret.put("pendingResume", outcome.pendingResume);
+                        call.resolve(ret);
+                    } catch (Exception e) {
+                        KotoriDiagLog.shared().record("UPDATE", "installApkFile launch failed: " + e.getMessage());
+                        call.reject("Failed to launch APK installer: " + e.getMessage(), "update-failed", e);
+                    }
+                });
+            } catch (Exception e) {
+                KotoriDiagLog.shared().record("UPDATE", "installApkFile failed: " + e.getMessage());
+                call.reject("Failed to launch APK installer: " + e.getMessage(), "update-failed", e);
+            }
+        });
     }
 
     /**
-     * v0.1.34 direct install: launches the system package installer right away when the
-     * "install unknown apps" permission is granted. Otherwise opens
-     * {@code ACTION_MANAGE_UNKNOWN_APP_SOURCES} and records the APK as pending in
-     * {@link #directInstallCoordinator}; {@link #handleOnResume()} then auto-launches the installer
-     * as soon as the user grants the permission and returns — no second tap required.
-     *
-     * @return {@code true} when the installer was launched, {@code false} when permission is pending
+     * Called from {@code MainActivity.onResume()} so returning from the "Install unknown apps"
+     * settings screen (even after Android 11+ permission-change process restart) or returning to
+     * foreground after a backgrounded download automatically launches the system installer without
+     * blocking the UI thread.
      */
-    private boolean launchApkInstaller(File apkFile) {
-        boolean canInstall = canRequestPackageInstallsCompat();
+    public static void resumePendingApkInstall(Activity activity) {
+        final Context appCtx = activity.getApplicationContext();
+        if (!DIRECT_INSTALL.hasPending()) {
+            String persisted = readFreshPersistedPendingApk(appCtx);
+            if (persisted != null) {
+                DIRECT_INSTALL.restorePendingIfEmpty(persisted);
+            }
+        }
+        if (!DIRECT_INSTALL.hasPending()) {
+            return;
+        }
+        boolean canInstall;
+        try {
+            canInstall = canRequestPackageInstallsCompat(appCtx);
+        } catch (Exception e) {
+            return;
+        }
+        final String consumedPath = DIRECT_INSTALL.consumePendingIfReady(
+            canInstall,
+            path -> new File(path).isFile()
+        );
+        if (consumedPath == null) {
+            if (canInstall) {
+                clearPersistedPendingApk(appCtx);
+            }
+            return;
+        }
+        clearPersistedPendingApk(appCtx);
+
+        STATIC_IO.execute(() -> {
+            try {
+                File updatesDir = new File(appCtx.getCacheDir(), "updates");
+                File safeFile = ApkUpdaterSupport.resolveSafeCachedApk(updatesDir, consumedPath);
+                if (safeFile == null) {
+                    emitApkInstallResumed(consumedPath, false, "APK file not found in updates cache");
+                    return;
+                }
+                ApkSignatureValidator.validate(appCtx, safeFile);
+                new Handler(Looper.getMainLooper()).post(() -> {
+                    if (activity.isFinishing() || activity.isDestroyed()
+                        || (activity instanceof MainActivity && !((MainActivity) activity).isActivityResumed())) {
+                        // Activity backgrounded again before validation finished: re-queue cleanly
+                        DIRECT_INSTALL.queuePending(safeFile.getAbsolutePath());
+                        persistPendingApk(appCtx, safeFile.getAbsolutePath());
+                        return;
+                    }
+                    try {
+                        startApkInstallerIntent(activity, safeFile);
+                        KotoriDiagLog.shared().record("UPDATE", "auto-resumed APK installer on foreground");
+                        emitApkInstallResumed(safeFile.getAbsolutePath(), true, null);
+                    } catch (Exception e) {
+                        KotoriDiagLog.shared().record(
+                            "UPDATE",
+                            "resumePendingApkInstall start failed: " + e.getMessage()
+                        );
+                        String err = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
+                        emitApkInstallResumed(safeFile.getAbsolutePath(), false, err);
+                    }
+                });
+            } catch (Exception e) {
+                KotoriDiagLog.shared().record(
+                    "UPDATE",
+                    "resumePendingApkInstall verify failed: " + e.getMessage()
+                );
+                String err = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
+                emitApkInstallResumed(consumedPath, false, err);
+            }
+        });
+    }
+
+    /**
+     * Background startup cleanup of orphaned {@code .apk.tmp} files and already-installed cached
+     * APKs ({@code versionCode <= installedVersionCode}) while preserving any active pending APK.
+     */
+    public static void cleanupStaleUpdateFiles(Context context) {
+        final Context appCtx = context.getApplicationContext();
+        STATIC_IO.execute(() -> {
+            if (APK_DOWNLOAD_IN_FLIGHT.get()) {
+                return;
+            }
+            File updatesDir = new File(appCtx.getCacheDir(), "updates");
+            if (!updatesDir.isDirectory()) {
+                return;
+            }
+            String pendingInMem = DIRECT_INSTALL.getPendingApkPath();
+            String pendingOnDisk = readFreshPersistedPendingApk(appCtx);
+            long installedVersionCode = -1L;
+            try {
+                PackageInfo pi = appCtx.getPackageManager().getPackageInfo(appCtx.getPackageName(), 0);
+                installedVersionCode = PackageInfoCompat.getLongVersionCode(pi);
+            } catch (Exception ignored) {}
+
+            synchronized (ApkUpdaterSupport.UPDATES_DIR_LOCK) {
+                if (APK_DOWNLOAD_IN_FLIGHT.get()) {
+                    return;
+                }
+                File[] files = updatesDir.listFiles();
+                if (files == null) return;
+                for (File f : files) {
+                    if (f == null || !f.isFile()) continue;
+                    String path = f.getAbsolutePath();
+                    if (path.equals(pendingInMem) || path.equals(pendingOnDisk)) {
+                        continue;
+                    }
+                    String name = f.getName().toLowerCase(Locale.ROOT);
+                    if (name.endsWith(".apk.tmp")) {
+                        //noinspection ResultOfMethodCallIgnored
+                        f.delete();
+                        continue;
+                    }
+                    if (name.endsWith(".apk") && installedVersionCode > 0) {
+                        try {
+                            PackageInfo arch = appCtx.getPackageManager().getPackageArchiveInfo(path, 0);
+                            if (arch == null
+                                || PackageInfoCompat.getLongVersionCode(arch) <= installedVersionCode) {
+                                //noinspection ResultOfMethodCallIgnored
+                                f.delete();
+                            }
+                        } catch (Exception ignored) {}
+                    }
+                }
+            }
+        });
+    }
+
+    private static final class InstallLaunchOutcome {
+        final boolean installerLaunched;
+        final boolean needsPermission;
+        final boolean pendingResume;
+
+        InstallLaunchOutcome(boolean installerLaunched, boolean needsPermission, boolean pendingResume) {
+            this.installerLaunched = installerLaunched;
+            this.needsPermission = needsPermission;
+            this.pendingResume = pendingResume;
+        }
+    }
+
+    private static InstallLaunchOutcome launchApkInstallerOnMainThread(
+        Context appCtx,
+        @Nullable Activity activity,
+        File apkFile
+    ) {
+        boolean foregrounded = activity != null
+            && !activity.isFinishing()
+            && !activity.isDestroyed()
+            && (!(activity instanceof MainActivity) || ((MainActivity) activity).isActivityResumed());
+
+        boolean canInstall = canRequestPackageInstallsCompat(appCtx);
+        if (!foregrounded) {
+            // Avoid silent Android 10+ Background Activity Launch (BAL) drops: queue for onResume.
+            DIRECT_INSTALL.queuePending(apkFile.getAbsolutePath());
+            persistPendingApk(appCtx, apkFile.getAbsolutePath());
+            return new InstallLaunchOutcome(false, !canInstall, true);
+        }
+
         DirectInstallCoordinator.Action action =
-            directInstallCoordinator.onApkReady(apkFile.getAbsolutePath(), canInstall);
+            DIRECT_INSTALL.onApkReady(apkFile.getAbsolutePath(), canInstall);
         if (action == DirectInstallCoordinator.Action.REQUEST_PERMISSION) {
+            persistPendingApk(appCtx, apkFile.getAbsolutePath());
             try {
                 Intent permIntent = new Intent(
                     Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                    Uri.parse("package:" + getContext().getPackageName())
+                    Uri.parse("package:" + appCtx.getPackageName())
                 );
-                permIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                getContext().startActivity(permIntent);
+                try {
+                    activity.startActivity(permIntent);
+                } catch (ActivityNotFoundException fallbackErr) {
+                    Intent fallback = new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES);
+                    activity.startActivity(fallback);
+                }
             } catch (RuntimeException e) {
-                directInstallCoordinator.clearPending();
+                DIRECT_INSTALL.clearPending();
+                clearPersistedPendingApk(appCtx);
                 throw e;
             }
-            return false;
+            return new InstallLaunchOutcome(false, true, false);
         }
-        startApkInstallerIntent(apkFile);
-        return true;
+        clearPersistedPendingApk(appCtx);
+        startApkInstallerIntent(activity, apkFile);
+        return new InstallLaunchOutcome(true, false, false);
     }
 
-    private boolean canRequestPackageInstallsCompat() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return true;
-        return getContext().getPackageManager().canRequestPackageInstalls();
+    private static boolean canRequestPackageInstallsCompat(Context context) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+            return true;
+        }
+        return context.getPackageManager().canRequestPackageInstalls();
     }
 
-    private void startApkInstallerIntent(File apkFile) {
+    private static void startApkInstallerIntent(Context launchContext, File apkFile) {
         Uri apkUri = FileProvider.getUriForFile(
-            getContext(),
-            getContext().getPackageName() + ".fileprovider",
+            launchContext,
+            launchContext.getPackageName() + ".fileprovider",
             apkFile
         );
         Intent installIntent = new Intent(Intent.ACTION_VIEW);
         installIntent.setDataAndType(apkUri, "application/vnd.android.package-archive");
-        installIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        installIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-        getContext().startActivity(installIntent);
+        int flags = Intent.FLAG_GRANT_READ_URI_PERMISSION;
+        if (!(launchContext instanceof Activity)) {
+            flags |= Intent.FLAG_ACTIVITY_NEW_TASK;
+        }
+        installIntent.addFlags(flags);
+        launchContext.startActivity(installIntent);
     }
 
-    /**
-     * Auto-resumes a pending update install when the user comes back from the
-     * "install unknown apps" settings screen with the permission granted, and notifies JS via
-     * {@code apkInstallResumed} so the UI can drop its "needs permission" hint. The 「安装更新」
-     * button stays available in the UI to re-trigger the installer if the user dismisses it.
-     */
-    @Override
-    protected void handleOnResume() {
-        super.handleOnResume();
-        if (!directInstallCoordinator.hasPending()) return;
-        String pendingPath = directInstallCoordinator.getPendingApkPath();
-        File pendingFile = pendingPath == null ? null : new File(pendingPath);
-        boolean canInstall;
-        try {
-            canInstall = canRequestPackageInstallsCompat();
-        } catch (Exception e) {
-            return;
+    private void notifyListenersSafe(String eventName, JSObject payload) {
+        if (getBridge() != null) {
+            getBridge().execute(() -> {
+                try {
+                    notifyListeners(eventName, payload);
+                } catch (Throwable ignored) {}
+            });
         }
-        DirectInstallCoordinator.Action action = directInstallCoordinator.onAppForegrounded(
-            canInstall,
-            pendingFile != null && pendingFile.isFile()
-        );
-        if (action != DirectInstallCoordinator.Action.LAUNCH_INSTALLER || pendingFile == null) return;
+    }
+
+    private static void emitApkInstallResumed(
+        String filePath,
+        boolean installerLaunched,
+        @Nullable String error
+    ) {
+        KotoriTorrentPlugin plugin = activeInstance;
+        if (plugin == null) return;
         JSObject ev = new JSObject();
-        ev.put("filePath", pendingFile.getAbsolutePath());
-        try {
-            startApkInstallerIntent(pendingFile);
-            ev.put("installed", true);
-        } catch (Exception e) {
-            ev.put("installed", false);
-            ev.put("error", e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage());
+        ev.put("filePath", filePath);
+        ev.put("installerLaunched", installerLaunched);
+        ev.put("installed", installerLaunched);
+        if (error != null && !error.isEmpty()) {
+            ev.put("error", error);
         }
-        notifyListeners("apkInstallResumed", ev);
+        plugin.notifyListenersSafe("apkInstallResumed", ev);
+    }
+
+    private static void persistPendingApk(Context appCtx, String apkPath) {
+        appCtx.getSharedPreferences(UPDATER_PREFS, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_PENDING_APK_PATH, apkPath)
+            .putLong(KEY_PENDING_APK_SAVED_AT, System.currentTimeMillis())
+            .apply();
+    }
+
+    @Nullable
+    private static String readFreshPersistedPendingApk(Context appCtx) {
+        SharedPreferences prefs = appCtx.getSharedPreferences(UPDATER_PREFS, Context.MODE_PRIVATE);
+        String path = prefs.getString(KEY_PENDING_APK_PATH, null);
+        long savedAt = prefs.getLong(KEY_PENDING_APK_SAVED_AT, 0L);
+        if (path == null || path.trim().isEmpty()) {
+            return null;
+        }
+        long age = System.currentTimeMillis() - savedAt;
+        if (age < 0L || age > PENDING_APK_TTL_MS) {
+            clearPersistedPendingApk(appCtx);
+            return null;
+        }
+        return path;
+    }
+
+    private static void clearPersistedPendingApk(Context appCtx) {
+        appCtx.getSharedPreferences(UPDATER_PREFS, Context.MODE_PRIVATE)
+            .edit()
+            .remove(KEY_PENDING_APK_PATH)
+            .remove(KEY_PENDING_APK_SAVED_AT)
+            .apply();
+    }
+
+    private static long safeLong(PluginCall call, String key, long fallback) {
+        JSONObject data = call.getData();
+        if (data == null || !data.has(key) || data.isNull(key)) return fallback;
+        Object raw = data.opt(key);
+        if (raw instanceof Number) {
+            return ((Number) raw).longValue();
+        }
+        if (raw instanceof String) {
+            try {
+                return Math.round(Double.parseDouble(((String) raw).trim()));
+            } catch (NumberFormatException ignored) {
+                return fallback;
+            }
+        }
+        try {
+            return data.getLong(key);
+        } catch (JSONException e) {
+            return fallback;
+        }
     }
 
     @PluginMethod
