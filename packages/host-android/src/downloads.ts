@@ -30,6 +30,7 @@ import type {
   JimakuFile,
 } from '@kotori/core';
 import {
+  ARCHIVE_IMAGE_EXTENSIONS,
   KotoriError,
   buildNyaaRssUrl,
   buildNyaaSearchUrl,
@@ -49,7 +50,7 @@ import {
 import { uniqueId, type HostContext } from './context';
 import type { AnimeLibrary } from './library/anime';
 import type { MangaLibrary } from './library/manga';
-import { basename, extname, joinPath, safeFileName, stem } from './paths';
+import { basename, extname, joinContainedPath, joinPath, safeArchiveEntryPath, safeFileName, stem } from './paths';
 import { extractZip } from './storage/unzip-stream';
 
 const FLUSH_BYTES = 1024 * 1024;
@@ -378,9 +379,10 @@ export function createDownloadManager(ctx: HostContext, libs: DownloadLibraries)
       await extractZip(
         () => deps.readFileStream(dest),
         () => deps.fs.readFile(dest),
-        (name) => SUBTITLE_EXT.has(extname(name)) && !name.startsWith('__MACOSX/'),
+        (name) => safeArchiveEntryPath(name, SUBTITLE_EXT) !== undefined,
         async (name, data) => {
-          const path = joinPath(folder, safeFileName(basename(name)));
+          const path = joinContainedPath(folder, safeFileName(basename(name)));
+          if (path === undefined) return;
           await deps.fs.writeFile(path, data);
           paths.push(path);
         },
@@ -412,32 +414,39 @@ export function createDownloadManager(ctx: HostContext, libs: DownloadLibraries)
       await extractZip(
         () => deps.readFileStream(tmp),
         () => deps.fs.readFile(tmp),
-        (entryName) => !entryName.startsWith('__MACOSX/') && !entryName.split('/').some((seg) => seg.startsWith('.')),
+        (entryName) => safeArchiveEntryPath(entryName, ARCHIVE_IMAGE_EXTENSIONS) !== undefined,
         async (entryName, data) => {
+          const safeEntry = safeArchiveEntryPath(entryName, ARCHIVE_IMAGE_EXTENSIONS);
+          if (safeEntry === undefined) return;
           if (!checkedFirst) {
             checkedFirst = true;
-            const slash = entryName.indexOf('/');
-            if (slash > 0) rootPrefix = entryName.slice(0, slash + 1);
-          } else if (rootPrefix !== undefined && !entryName.startsWith(rootPrefix)) {
+            const slash = safeEntry.indexOf('/');
+            if (slash > 0) rootPrefix = safeEntry.slice(0, slash + 1);
+          } else if (rootPrefix !== undefined && !safeEntry.startsWith(rootPrefix)) {
             // Archive has multiple top-level folders; restore prefix for earlier entries.
             for (const rel of strippedWritten) {
-              const from = joinPath(imagesDir, rel);
-              const to = joinPath(imagesDir, `${rootPrefix}${rel}`);
+              const from = joinContainedPath(imagesDir, rel);
+              const to = joinContainedPath(imagesDir, `${rootPrefix}${rel}`);
+              if (from === undefined || to === undefined) continue;
               await deps.fs.writeFile(to, await deps.fs.readFile(from));
               await deps.fs.remove(from);
             }
             rootPrefix = undefined;
           }
-          const relOut = rootPrefix !== undefined && entryName.startsWith(rootPrefix) ? entryName.slice(rootPrefix.length) : entryName;
+          const relOut = rootPrefix !== undefined && safeEntry.startsWith(rootPrefix) ? safeEntry.slice(rootPrefix.length) : safeEntry;
+          const dest = joinContainedPath(imagesDir, relOut);
+          if (dest === undefined) return;
           if (rootPrefix !== undefined) strippedWritten.push(relOut);
-          await deps.fs.writeFile(joinPath(imagesDir, relOut), data);
+          await deps.fs.writeFile(dest, data);
         },
       );
       await deps.fs.remove(tmp);
     } else {
       const listing = parseMokuroMoeListing(await (await httpGet(source.volume.imagesUrl, { signal })).text(), source.volume.imagesUrl);
       for (const entry of listing.entries.filter((e) => e.kind === 'file')) {
-        await fetchToFile(entry.url, joinPath(imagesDir, safeFileName(entry.name)), signal, track, false);
+        const dest = joinContainedPath(imagesDir, safeFileName(entry.name));
+        if (dest === undefined) continue;
+        await fetchToFile(entry.url, dest, signal, track, false);
       }
     }
     if (!autoImport) return {};

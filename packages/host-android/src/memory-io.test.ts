@@ -78,6 +78,39 @@ describe('unzipStream', () => {
     expect(n).toBe(2);
     expect(names.sort()).toEqual(['vol/p10.png', 'vol/p2.png']);
   });
+
+  it('unzipStream and extractZip skip unsafe traversal entries and normalize backslashes', async () => {
+    const mixed = zipSync({
+      'a\\..\\..\\VibeOTA\\state.json': new TextEncoder().encode('evil'),
+      '../escape.png': pngHeader(10, 10),
+      '/abs.png': pngHeader(10, 10),
+      'C:\\win.png': pngHeader(10, 10),
+      'bad\0.png': pngHeader(10, 10),
+      'vol\\nested\\p1.png': pngHeader(10, 20),
+    });
+    const streamed: string[] = [];
+    const count = await unzipStream(bytesToStream(mixed, 11), () => true, async (name) => {
+      streamed.push(name);
+    });
+    expect(count).toBe(1);
+    expect(streamed).toEqual(['vol/nested/p1.png']);
+
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const fallbackNames: string[] = [];
+    const fallbackCount = await extractZip(
+      async () => {
+        throw new Error('force fallback');
+      },
+      async () => mixed,
+      () => true,
+      async (name) => {
+        fallbackNames.push(name);
+      },
+    );
+    warn.mockRestore();
+    expect(fallbackCount).toBe(1);
+    expect(fallbackNames).toEqual(['vol/nested/p1.png']);
+  });
 });
 
 describe('Android memory-safe I/O wiring', () => {
