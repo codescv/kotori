@@ -16,8 +16,8 @@
  *      swallowing unimplemented errors on Android / older iOS hosts.
  */
 import type { PluginListenerHandle } from '@capacitor/core';
-import { Directory, Filesystem } from '@capacitor/filesystem';
-import type { DownloadFileOptions, DownloadFileResult, ProgressStatus, RenameOptions } from '@capacitor/filesystem';
+import { Directory, Filesystem } from './storage/native-filesystem';
+import type { DownloadFileOptions, DownloadFileResult, ProgressStatus, RenameOptions } from './storage/native-filesystem';
 import { KotoriError } from './adapters/core';
 import type { DownloadToFileOptions, FsOps } from './deps';
 import { dirname, isWithin, joinPath } from './paths';

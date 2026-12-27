@@ -3,6 +3,7 @@ package dev.kotori.app;
 import android.content.pm.ActivityInfo;
 import android.graphics.Color;
 import android.hardware.SensorManager;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
@@ -12,6 +13,10 @@ import android.view.OrientationEventListener;
 import android.view.View;
 import android.view.Window;
 import android.view.WindowManager;
+import android.webkit.ServiceWorkerClient;
+import android.webkit.ServiceWorkerController;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
 import android.webkit.WebView;
 import androidx.activity.OnBackPressedCallback;
 import androidx.annotation.Nullable;
@@ -22,11 +27,17 @@ import androidx.core.view.WindowInsetsCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
 import com.getcapacitor.Bridge;
 import com.getcapacitor.BridgeActivity;
+import com.getcapacitor.BridgeWebViewClient;
 import com.getcapacitor.ServerPath;
 import com.getcapacitor.WebViewListener;
 import dev.kotori.app.ota.VibeOtaManager;
 import dev.kotori.app.ota.VibeOtaWatchdog;
+import java.io.ByteArrayInputStream;
+import java.io.File;
+import java.nio.charset.StandardCharsets;
+import java.util.HashMap;
 import java.util.Locale;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 public class MainActivity extends BridgeActivity {
@@ -36,6 +47,7 @@ public class MainActivity extends BridgeActivity {
     private float safeLeftDp = 0f;
     private boolean immersive = false;
     private volatile boolean activityResumed = false;
+    @Nullable private volatile File activeOtaDir = null;
     private OrientationEventListener portraitUnlockListener;
     private Runnable portraitUnlockFallbackRunnable;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
@@ -65,6 +77,7 @@ public class MainActivity extends BridgeActivity {
     public void onCreate(Bundle savedInstanceState) {
         CrashLogRecorder.install(getApplicationContext(), KotoriDiagLog.shared());
         KotoriDiagLog.shared().record("APP", "MainActivity onCreate");
+        registerPlugin(KotoriFilesystemPlugin.class);
         registerPlugin(KotoriTorrentPlugin.class);
         registerPlugin(KotoriOtaPlugin.class);
 
@@ -72,6 +85,7 @@ public class MainActivity extends BridgeActivity {
         // recreate) before Capacitor mounts web root.
         VibeOtaManager.LaunchDecision otaLaunch =
             KotoriOtaRuntime.prepareLaunchOnce(getApplicationContext());
+        this.activeOtaDir = otaLaunch.otaDirectory;
         if (otaLaunch.otaDirectory != null) {
             bridgeBuilder.setServerPath(
                 new ServerPath(ServerPath.PathType.BASE_PATH, otaLaunch.otaDirectory.getAbsolutePath())
@@ -189,6 +203,20 @@ public class MainActivity extends BridgeActivity {
             });
             if (getBridge().getWebView() != null) {
                 WebView webView = getBridge().getWebView();
+                getBridge().setWebViewClient(new BridgeWebViewClient(getBridge()) {
+                    @Override
+                    public WebResourceResponse shouldInterceptRequest(
+                        WebView view,
+                        WebResourceRequest request
+                    ) {
+                        WebResourceResponse blocked = interceptDisallowedLocalRequest(request);
+                        if (blocked != null) {
+                            return blocked;
+                        }
+                        return super.shouldInterceptRequest(view, request);
+                    }
+                });
+                installGuardedServiceWorkerClient();
                 webView.postDelayed(this::syncSafeAreaCssVars, 150);
                 webView.postDelayed(this::syncSafeAreaCssVars, 600);
             }
@@ -254,8 +282,10 @@ public class MainActivity extends BridgeActivity {
                 wv.clearCache(true);
             }
             if (rb.targetDirectory != null) {
+                this.activeOtaDir = rb.targetDirectory;
                 getBridge().setServerBasePath(rb.targetDirectory.getAbsolutePath());
             } else {
+                this.activeOtaDir = null;
                 getBridge().setServerAssetPath(Bridge.DEFAULT_WEB_ASSET_DIR);
             }
             if (rb.needsConfirmation) {
@@ -381,6 +411,65 @@ public class MainActivity extends BridgeActivity {
             safeTopDp, safeRightDp, safeBottomDp, safeLeftDp
         );
         webView.post(() -> webView.evaluateJavascript(js, null));
+    }
+
+    private void installGuardedServiceWorkerClient() {
+        try {
+            ServiceWorkerController.getInstance().setServiceWorkerClient(
+                new ServiceWorkerClient() {
+                    @Nullable
+                    @Override
+                    public WebResourceResponse shouldInterceptRequest(WebResourceRequest request) {
+                        WebResourceResponse blocked = interceptDisallowedLocalRequest(request);
+                        if (blocked != null) {
+                            return blocked;
+                        }
+                        return null;
+                    }
+                }
+            );
+        } catch (Throwable ignored) {
+            // WebView provider without ServiceWorkerController support.
+        }
+    }
+
+    @Nullable
+    private WebResourceResponse interceptDisallowedLocalRequest(WebResourceRequest request) {
+        if (request == null || request.getUrl() == null) return null;
+        Uri url = request.getUrl();
+        String host = url.getHost();
+        String bridgeHost = getBridge() != null ? getBridge().getHost() : "localhost";
+        boolean isLocalHost =
+            host != null
+                && ((bridgeHost != null && host.equalsIgnoreCase(bridgeHost))
+                    || "localhost".equalsIgnoreCase(host)
+                    || "127.0.0.1".equalsIgnoreCase(host));
+        if (!isLocalHost) {
+            return null;
+        }
+        if (!KotoriFileAccessGuard.isAllowedWebViewLocalPath(
+            url.getEncodedPath(),
+            url.getPath(),
+            getFilesDir(),
+            getPackageName(),
+            activeOtaDir
+        )) {
+            return buildForbiddenResponse();
+        }
+        return null;
+    }
+
+    private static WebResourceResponse buildForbiddenResponse() {
+        Map<String, String> headers = new HashMap<>();
+        headers.put("Cache-Control", "no-store");
+        return new WebResourceResponse(
+            "text/plain",
+            "UTF-8",
+            403,
+            "Forbidden",
+            headers,
+            new ByteArrayInputStream("Forbidden".getBytes(StandardCharsets.UTF_8))
+        );
     }
 
     private void dispatchBackToWebView() {
