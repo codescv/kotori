@@ -825,11 +825,13 @@ export function createMockPlatformHost(options: MockHostOptions = {}): MockPlatf
         }
       },
       async pause(id) {
+        track('downloads.pause');
         await delay();
         const t = tasks.get(id) ?? notFound('task', id);
         return putTask({ ...t, status: 'paused', speedBps: 0, updatedAt: Date.now() });
       },
       async resume(id) {
+        track('downloads.resume');
         await delay();
         const t = tasks.get(id) ?? notFound('task', id);
         const resumed = putTask({ ...t, status: 'downloading', updatedAt: Date.now() });
@@ -837,12 +839,15 @@ export function createMockPlatformHost(options: MockHostOptions = {}): MockPlatf
         return resumed;
       },
       async cancel(id) {
+        track('downloads.cancel');
         await delay();
         const t = tasks.get(id) ?? notFound('task', id);
         return putTask({ ...t, status: 'cancelled', speedBps: 0, updatedAt: Date.now() });
       },
       async remove(id) {
+        track('downloads.remove');
         await delay();
+        if (!tasks.has(id)) notFound('task', id);
         tasks.delete(id);
         emit({ type: 'download-removed', taskId: id });
       },

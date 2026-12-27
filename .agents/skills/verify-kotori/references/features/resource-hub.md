@@ -15,7 +15,7 @@ watches:
 - **Manga (`MokuroCatalogBrowser`)**: browses `mokuro.moe` series cards with filter/sort chips, owns badge (`mokuro-series-owned`), drills into volume cards with single/batch download or open-in-reader.
 
 ## Selectors (`data-testid`)
-- Page & tasks: `data-testid="downloads-tabpanel"`, `data-testid="task-<id>"`, `data-testid="task-status"`, `data-testid="task-percent"`.
+- Page & tasks: `data-testid="downloads-tabpanel"`, `data-testid="task-<id>"`, `data-testid="task-status"`, `data-testid="task-percent"`, `data-testid="task-pause-btn"`, `data-testid="task-resume-btn"`, `data-testid="task-cancel-btn"`, `data-testid="task-remove-btn"`.
 - Nyaa: `data-testid="nyaa-mode-bar"`, `data-testid="nyaa-series-sort-bar"`, `data-testid="anime-series-card"`, `data-testid="back-to-series-list"`, `data-testid="series-detail-banner"`, `data-testid="nyaa-detail-pane"`, `data-testid="nyaa-filters-toggle"`, `data-testid="nyaa-category-row"`, `data-testid="nyaa-sort-row"`, `data-testid="nyaa-result"`, `data-testid="series-jimaku-panel"`, `data-testid="series-jimaku-file"`.
 - Mokuro: `data-testid="mokuro-series-owned"`, `data-testid="mokuro-download-all"`, `data-testid="mokuro-open-library"`.
 
@@ -30,6 +30,7 @@ watches:
 - In `MokuroCatalogBrowser`, already-owned series display `mokuro-series-owned` on the series card; matching owned volumes show `mokuro-open-library`, and multi-volume unowned series show `mokuro-download-all`.
 - In `NyaaSearch` and `JimakuSearch`, rapidly switching series/entries or returning to the list discards stale out-of-order async responses (torrents, Jimaku subtitles, and errors) so slow prior requests never overwrite the active selection.
 - Download buttons across `MokuroCatalogBrowser` (single volume and `mokuro-download-all`), `JimakuSearch`, and `NyaaSearch` (torrents and integrated subtitles) lock synchronously while `host.downloads.start` is in flight to prevent duplicate tasks on rapid double-click, and unlock automatically on error for retry.
+- In `DownloadList`, row action buttons (`task-pause-btn`, `task-resume-btn`, `task-cancel-btn`, `task-remove-btn`) share a synchronous per-row in-flight/post-remove lock (`disabled` + `aria-busy="true"` on the active button) so rapid same-frame double-clicks or concurrent row clicks fire at most one host request, keeping removed rows locked until unmount while unlocking on error for retry.
 - Zero horizontal overflow across desktop, mobile (`390×844`), and sidecar (`480×800`) viewports on all four sub-tabs.
 
 ## Gotchas

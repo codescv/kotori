@@ -4,7 +4,7 @@
  * `useDownloadsStore` (the page wires the subscription).
  */
 import type { DownloadStatus, DownloadTask } from '@kotori/core';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useHost } from '../../host/HostContext';
 import { useT, type MessageKey } from '../../i18n';
 import { Icon, type IconName } from '../../components/m3/Icon';
@@ -29,24 +29,44 @@ export function statusKey(status: DownloadStatus): MessageKey {
   return `downloads.status.${status}`;
 }
 
+type TaskAction = 'pause' | 'resume' | 'cancel' | 'remove';
+
 function TaskRow({ task }: { readonly task: DownloadTask }) {
   const host = useHost();
   const t = useT();
   const upsert = useDownloadsStore((s) => s.upsert);
   const receive = useDownloadsStore((s) => s.receive);
-  const [busy, setBusy] = useState(false);
+  const [busyAction, setBusyAction] = useState<TaskAction | null>(null);
+  const busy = busyAction !== null;
+  // Synchronous in-flight & post-remove locks: block same-frame double-clicks before React commits `disabled`.
+  const busyRef = useRef(false);
+  const removedRef = useRef(false);
+  const mountedRef = useRef(true);
   const openAnime = useRouteStore((s) => s.openAnime);
   const openManga = useRouteStore((s) => s.openManga);
 
-  const act = async (fn: () => Promise<DownloadTask | void>): Promise<void> => {
-    setBusy(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  const act = async (action: TaskAction, fn: () => Promise<DownloadTask | void>): Promise<void> => {
+    if (busyRef.current || removedRef.current) return;
+    busyRef.current = true;
+    setBusyAction(action);
     try {
       const r = await fn();
       if (r) upsert(r);
+      if (action === 'remove') removedRef.current = true;
     } catch (e) {
       showSnackbar(t('common.error', { message: e instanceof Error ? e.message : String(e) }), { tone: 'error' });
     } finally {
-      setBusy(false);
+      if (!removedRef.current) {
+        busyRef.current = false;
+        if (mountedRef.current) setBusyAction(null);
+      }
     }
   };
 
@@ -85,21 +105,49 @@ function TaskRow({ task }: { readonly task: DownloadTask }) {
           <IconButton icon="openExternal" label={t('common.open')} onClick={() => openManga({ kind: 'reader', volumeId: task.importedVolumeId ?? '' })} />
         )}
         {(task.status === 'downloading' || task.status === 'resolving' || task.status === 'queued') && (
-          <IconButton icon="pause" label={t('downloads.pause')} disabled={busy} onClick={() => void act(() => host.downloads.pause(task.id))} />
+          <IconButton
+            icon="pause"
+            label={t('downloads.pause')}
+            disabled={busy}
+            aria-busy={busyAction === 'pause' || undefined}
+            data-testid="task-pause-btn"
+            onClick={() => void act('pause', () => host.downloads.pause(task.id))}
+          />
         )}
         {(task.status === 'paused' || task.status === 'failed') && (
-          <IconButton icon="play" label={t('downloads.resume')} disabled={busy} onClick={() => void act(() => host.downloads.resume(task.id))} />
+          <IconButton
+            icon="play"
+            label={t('downloads.resume')}
+            disabled={busy}
+            aria-busy={busyAction === 'resume' || undefined}
+            data-testid="task-resume-btn"
+            onClick={() => void act('resume', () => host.downloads.resume(task.id))}
+          />
         )}
         {(active || task.status === 'paused') && (
-          <IconButton icon="close" label={t('downloads.cancel')} disabled={busy} onClick={() => void act(() => host.downloads.cancel(task.id))} />
+          <IconButton
+            icon="close"
+            label={t('downloads.cancel')}
+            disabled={busy}
+            aria-busy={busyAction === 'cancel' || undefined}
+            data-testid="task-cancel-btn"
+            onClick={() => void act('cancel', () => host.downloads.cancel(task.id))}
+          />
         )}
         {!active && (
-          <IconButton icon="delete" label={t('downloads.remove')} disabled={busy} onClick={() =>
-              void act(async () => {
+          <IconButton
+            icon="delete"
+            label={t('downloads.remove')}
+            disabled={busy}
+            aria-busy={busyAction === 'remove' || undefined}
+            data-testid="task-remove-btn"
+            onClick={() =>
+              void act('remove', async () => {
                 await host.downloads.remove(task.id);
                 receive({ type: 'download-removed', taskId: task.id });
               })
-            } />
+            }
+          />
         )}
       </div>
     </li>

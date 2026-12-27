@@ -283,6 +283,65 @@ test.describe('@resource-hub Resource Hub', () => {
       await context.close();
     }
   });
+
+  test('rapid double-click on DownloadList cancel and remove buttons fires each host request once', async ({
+    browser,
+    baseURL,
+  }) => {
+    const mockCalls = (page: Page, name: string): Promise<number> =>
+      page.evaluate((n) => (window as unknown as { __kotoriMockCalls?: Map<string, number> }).__kotoriMockCalls?.get(n) ?? 0, name);
+
+    for (const preset of ['desktop', 'mobile', 'sidecar'] as readonly ViewportPreset['name'][]) {
+      const { context, page, errors } = await openPresetPage(browser, preset, '/?tab=downloads&latency=180', baseURL);
+      try {
+        const panel = page.getByTestId('downloads-tabpanel');
+        await expect(panel).toHaveAttribute('data-active-tab', 'tasks');
+
+        // 1. Resume paused seeded task into active downloading state, then same-frame double-click Cancel.
+        const activeRow = page.getByTestId('task-task-seed-2');
+        await expect(activeRow).toBeVisible();
+        await activeRow.getByTestId('task-resume-btn').click();
+        await expect(activeRow).toHaveAttribute('data-status', 'downloading', { timeout: 10_000 });
+
+        const cancelBtn = activeRow.getByTestId('task-cancel-btn');
+        const pauseBtn = activeRow.getByTestId('task-pause-btn');
+        await expect(cancelBtn).toBeEnabled();
+        await cancelBtn.evaluate((el) => {
+          (el as HTMLButtonElement).click();
+          (el as HTMLButtonElement).click();
+        });
+        await expect(cancelBtn).toBeDisabled();
+        await expect(cancelBtn).toHaveAttribute('aria-busy', 'true');
+        await expect(pauseBtn).toBeDisabled();
+        await expect(activeRow).toHaveAttribute('data-status', 'cancelled', { timeout: 10_000 });
+        expect(await mockCalls(page, 'downloads.cancel')).toBe(1);
+        await expect(page.locator('.k-snackbar--error')).toHaveCount(0);
+
+        // 2. Completed seeded task: same-frame double-click Remove calls host.downloads.remove exactly once with no error toast.
+        const completedRow = page.getByTestId('task-task-seed-1');
+        await expect(completedRow).toHaveAttribute('data-status', 'completed');
+        const removeBtn = completedRow.getByTestId('task-remove-btn');
+        await expect(removeBtn).toBeEnabled();
+        await removeBtn.evaluate((el) => {
+          (el as HTMLButtonElement).click();
+          (el as HTMLButtonElement).click();
+        });
+        await expect(removeBtn).toBeDisabled();
+        await expect(removeBtn).toHaveAttribute('aria-busy', 'true');
+        await expect(completedRow).toHaveCount(0, { timeout: 10_000 });
+        expect(await mockCalls(page, 'downloads.remove')).toBe(1);
+        await expect(page.locator('.k-snackbar--error')).toHaveCount(0);
+
+        for (const scheme of ['dark', 'light'] as const) {
+          await page.emulateMedia({ colorScheme: scheme });
+          await assertNoHorizontalOverflow(page, `download-list double-click ${preset} ${scheme}`);
+        }
+        errors.assertZeroErrors(`download-list double-click ${preset}`);
+      } finally {
+        await context.close();
+      }
+    }
+  });
 });
 
 test.describe('@navigation-and-settings Navigation & Settings', () => {
