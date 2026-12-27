@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { IDBFactory } from 'fake-indexeddb';
 import { zipSync } from 'fflate';
-import { Directory } from '@capacitor/filesystem';
+import { Directory } from './storage/native-filesystem';
 import type { DownloadTask } from '@kotori/core';
 import {
   createNativeDownload,

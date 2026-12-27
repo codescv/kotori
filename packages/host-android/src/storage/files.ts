@@ -13,8 +13,8 @@
  *   downloads/…               generic HTTP downloads (and temporary archives)
  *   imports/…                 copies of files chosen with the HTML file-input fallback
  */
-import { Filesystem } from '@capacitor/filesystem';
-import type { FileInfo } from '@capacitor/filesystem';
+import { Filesystem } from './native-filesystem';
+import type { FileInfo } from './native-filesystem';
 import type { FsEntry, FsOps } from '../deps';
 import { joinPath } from '../paths';
 

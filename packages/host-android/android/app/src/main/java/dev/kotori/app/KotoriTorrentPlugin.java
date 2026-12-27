@@ -1677,7 +1677,14 @@ public class KotoriTorrentPlugin extends Plugin {
         String infoHashHex = call.getString("infoHash", "");
         String magnet = call.getString("magnet", "");
         String torrentUrl = call.getString("torrentUrl", "");
-        String targetDir = stripFileUri(call.getString("targetDir", ""));
+        String rawTargetDir = call.getString("targetDir", "");
+        File filesDir = getContext().getFilesDir();
+        File safeTargetDir = KotoriFileAccessGuard.resolveStrictChild(filesDir, rawTargetDir);
+        if (safeTargetDir == null) {
+            call.reject("targetDir must be a subdirectory inside Kotori data root");
+            return;
+        }
+        String targetDir = safeTargetDir.getAbsolutePath();
         int maxPeers = Math.max(4, Math.min(60, call.getInt("maxPeers", 30)));
         JSArray fileIndexesArr = call.getArray("fileIndexes");
         Set<Integer> selectedIndexes = parseIndexArray(fileIndexesArr);
@@ -1692,6 +1699,7 @@ public class KotoriTorrentPlugin extends Plugin {
             infoHashHex,
             magnet,
             torrentUrl,
+            filesDir,
             targetDir,
             maxPeers,
             selectedIndexes
@@ -1722,7 +1730,10 @@ public class KotoriTorrentPlugin extends Plugin {
             KotoriDiagLog.shared().record("TORRENT", "cancel taskId=" + taskId + " deleteFiles=" + deleteFiles);
             session.stop("cancel");
             if (deleteFiles) {
-                deleteRecursive(new File(session.targetDir));
+                KotoriFileAccessGuard.deleteRecursiveSymlinkSafe(
+                    session.filesDir,
+                    new File(session.targetDir)
+                );
             }
         }
         call.resolve();
@@ -1753,32 +1764,13 @@ public class KotoriTorrentPlugin extends Plugin {
         return set;
     }
 
-    private static String stripFileUri(String path) {
-        if (path == null) return "";
-        if (path.startsWith("file://")) {
-            return path.substring("file://".length());
-        }
-        return path;
-    }
-
-    private static void deleteRecursive(File f) {
-        if (f == null || !f.exists()) return;
-        if (f.isDirectory()) {
-            File[] children = f.listFiles();
-            if (children != null) {
-                for (File c : children) deleteRecursive(c);
-            }
-        }
-        //noinspection ResultOfMethodCallIgnored
-        f.delete();
-    }
-
     private final class TorrentSession {
         final String taskId;
         String infoHashHex;
         byte[] infoHashBytes;
         final String magnet;
         final String torrentUrl;
+        final File filesDir;
         final String targetDir;
         final int maxPeers;
         volatile Set<Integer> selectedFiles;
@@ -1798,6 +1790,7 @@ public class KotoriTorrentPlugin extends Plugin {
             String infoHashHex,
             String magnet,
             String torrentUrl,
+            File filesDir,
             String targetDir,
             int maxPeers,
             Set<Integer> selectedFiles
@@ -1806,6 +1799,7 @@ public class KotoriTorrentPlugin extends Plugin {
             this.infoHashHex = infoHashHex != null ? infoHashHex.toLowerCase(Locale.ROOT) : "";
             this.magnet = magnet != null ? magnet : "";
             this.torrentUrl = torrentUrl != null ? torrentUrl : "";
+            this.filesDir = filesDir;
             this.targetDir = targetDir;
             this.maxPeers = maxPeers;
             this.selectedFiles = selectedFiles;
@@ -1878,7 +1872,7 @@ public class KotoriTorrentPlugin extends Plugin {
                 if (this.selectedFiles != null) {
                     resolved.applySelection(this.selectedFiles);
                 }
-                resolved.prepareFiles(new File(targetDir), downloadedBytes);
+                resolved.prepareFiles(filesDir, new File(targetDir), downloadedBytes);
                 if (resolved.isComplete()) {
                     emitStatus("completed", null);
                     sessions.remove(taskId);
@@ -2380,6 +2374,8 @@ public class KotoriTorrentPlugin extends Plugin {
         final BitSet inflightPieces;
         final BitSet wantedPieces;
         final List<Integer> priorityOrder;
+        private File confinementFilesDir;
+        private File confinementBaseDir;
 
         private TorrentMeta(
             byte[] infoHash,
@@ -2513,10 +2509,23 @@ public class KotoriTorrentPlugin extends Plugin {
             return (int) rem;
         }
 
-        void prepareFiles(File baseDir, AtomicLong totalDownloaded) throws IOException {
+        void prepareFiles(File filesDir, File baseDir, AtomicLong totalDownloaded) throws IOException {
+            File safeBaseDir =
+                KotoriFileAccessGuard.resolveStrictChild(filesDir, baseDir.getAbsolutePath());
+            if (safeBaseDir == null) {
+                throw new SecurityException("Torrent targetDir is outside allowed data root");
+            }
+            this.confinementFilesDir = filesDir;
+            this.confinementBaseDir = safeBaseDir;
             for (TorrentFileEntry f : files) {
-                f.diskFile = new File(baseDir, f.relativePath);
-                File parent = f.diskFile.getParentFile();
+                File safeOutput = KotoriFileAccessGuard.resolveTorrentOutputFile(
+                    filesDir, safeBaseDir, f.relativePath
+                );
+                if (safeOutput == null) {
+                    throw new SecurityException("Torrent file path escapes allowed root: " + f.relativePath);
+                }
+                f.diskFile = safeOutput;
+                File parent = safeOutput.getParentFile();
                 if (parent != null && !parent.exists()) {
                     //noinspection ResultOfMethodCallIgnored
                     parent.mkdirs();
@@ -2602,12 +2611,19 @@ public class KotoriTorrentPlugin extends Plugin {
                     long overlapStart = Math.max(pieceStart, fStart);
                     long overlapEnd = Math.min(pieceEnd, fEnd);
                     int len = (int) (overlapEnd - overlapStart);
-                    File parent = f.diskFile.getParentFile();
+                    File safeOutput = KotoriFileAccessGuard.resolveTorrentOutputFile(
+                        confinementFilesDir, confinementBaseDir, f.relativePath
+                    );
+                    if (safeOutput == null) {
+                        throw new SecurityException("Torrent output path escaped allowed root: " + f.relativePath);
+                    }
+                    f.diskFile = safeOutput;
+                    File parent = safeOutput.getParentFile();
                     if (parent != null && !parent.exists()) {
                         //noinspection ResultOfMethodCallIgnored
                         parent.mkdirs();
                     }
-                    try (RandomAccessFile raf = new RandomAccessFile(f.diskFile, "rw")) {
+                    try (RandomAccessFile raf = new RandomAccessFile(safeOutput, "rw")) {
                         raf.seek(overlapStart - fStart);
                         raf.write(data, (int) (overlapStart - pieceStart), len);
                     }

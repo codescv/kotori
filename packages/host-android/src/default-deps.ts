@@ -28,7 +28,7 @@
  */
 import { App } from '@capacitor/app';
 import { Capacitor, registerPlugin } from '@capacitor/core';
-import { Directory, Filesystem } from '@capacitor/filesystem';
+import { Directory, Filesystem } from './storage/native-filesystem';
 import type { AppIconId, ScreenImmersiveOptions, ScreenOrientationMode } from '@kotori/core';
 import { recordWebDiag } from '@kotori/ui/web-diag-log';
 import { KotoriError } from './adapters/core';
@@ -224,7 +224,7 @@ export async function resolveDeps(overrides: Partial<CapacitorHostDeps>): Promis
     try {
       version = (await App.getInfo()).version;
     } catch {
-      version = '0.1.70';
+      version = '0.1.71';
     }
   }
   return {

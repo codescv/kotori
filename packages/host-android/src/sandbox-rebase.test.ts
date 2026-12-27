@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { zipSync } from 'fflate';
-import { Directory } from '@capacitor/filesystem';
+import { Directory } from './storage/native-filesystem';
 import type { DownloadTask, JimakuEntry, JimakuFile } from '@kotori/core';
 import { createNativeDownload, type NativeDownloadFilesystemPlugin } from './native-download';
 import { migrateIosSandboxPaths, parseIosKotoriDataRoot, rebaseIosSandboxPath } from './sandbox-rebase';

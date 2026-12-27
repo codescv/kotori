@@ -7,6 +7,9 @@ const config: CapacitorConfig = {
   webDir: 'www',
   android: {
     allowMixedContent: false,
+    // Disable Capacitor's unguarded ServiceWorkerController local-server bridge so
+    // Service Workers cannot bypass MainActivity's BridgeWebViewClient path guard.
+    resolveServiceWorkerRequests: false,
     // Needed so <video>/<img> can load large local files via convertFileSrc.
     webContentsDebuggingEnabled: false,
   },
