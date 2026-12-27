@@ -494,6 +494,10 @@ export const ja: Messages = {
   'settings.ai.modelOptions': '{label} の候補',
   'settings.feedback.defaultSummary': 'ユーザーフィードバック',
   'settings.otaPendingNextLaunch': 'v{version} 準備完了（次回起動時に適用）',
+  'settings.otaChecking': 'アップデートを確認中…',
+  'settings.otaUpdating': 'アップデート中…',
+  'settings.otaUpdatingVersion': 'v{version} にアップデート中…',
+  'settings.otaUpdatingVersionProgress': 'v{version} にアップデート中… {percent}%',
 
   'common.remove': '削除',
   'common.dismiss': '閉じる',

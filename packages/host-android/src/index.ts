@@ -23,6 +23,7 @@ export { defaultSettings, mergeSettings } from './settings';
 export { createNativeSpeechSynthesis, installNativeSpeechSynthesis, NativeSpeechUtterance, type NativeSpeechPlugin } from './native-tts';
 export {
   getOtaStatus,
+  getOtaSyncDisplay,
   initWebOta,
   NativeOta,
   notifyOtaAppReady,
@@ -31,10 +32,14 @@ export {
   OTA_FOREGROUND_SYNC_COOLDOWN_MS,
   resetOtaClientState,
   resetOtaToBundled,
+  subscribeOtaStatus,
   syncOtaInBackground,
   type KotoriOtaPlugin,
+  type OtaListenerHandle,
   type OtaReadyResult,
   type OtaStatus,
+  type OtaSyncDisplay,
+  type OtaSyncPhase,
   type OtaSyncResult,
   type OtaSyncState,
 } from './ota';

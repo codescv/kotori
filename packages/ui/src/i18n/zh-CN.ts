@@ -498,6 +498,10 @@ export const zhCN = {
   'settings.ai.modelOptions': '{label} 选项',
   'settings.feedback.defaultSummary': '用户反馈',
   'settings.otaPendingNextLaunch': 'v{version} 已就绪，下次启动生效',
+  'settings.otaChecking': '正在检查更新…',
+  'settings.otaUpdating': '正在更新…',
+  'settings.otaUpdatingVersion': '正在更新 v{version}…',
+  'settings.otaUpdatingVersionProgress': '正在更新 v{version}… {percent}%',
 
   'common.remove': '移除',
   'common.dismiss': '关闭提示',

@@ -36,6 +36,7 @@ export {
 } from './features/settings/webDiagLog';
 export {
   getOtaStatus,
+  getOtaSyncDisplay,
   initWebOta,
   isNativeCapacitorRuntime,
   notifyOtaAppReady,
@@ -44,10 +45,14 @@ export {
   OTA_FOREGROUND_SYNC_COOLDOWN_MS,
   resetOtaClientState,
   resetOtaToBundled,
+  subscribeOtaStatus,
   syncOtaInBackground,
   type KotoriOtaPlugin,
+  type OtaListenerHandle,
   type OtaReadyResult,
   type OtaStatus,
+  type OtaSyncDisplay,
+  type OtaSyncPhase,
   type OtaSyncResult,
   type OtaSyncState,
 } from './features/updater/ota';

@@ -14,7 +14,13 @@ import { LearningSection } from './LearningSection';
 import { MediaSection } from './MediaSection';
 import { DictionarySection } from './sections/DictionarySection';
 import { AgentFeedbackSection } from './AgentFeedbackSection';
-import { getOtaStatus, isNativeCapacitorRuntime, type OtaStatus } from '../updater/ota';
+import {
+  getOtaStatus,
+  getOtaSyncDisplay,
+  isNativeCapacitorRuntime,
+  subscribeOtaStatus,
+  type OtaStatus,
+} from '../updater/ota';
 import { UpdateSection } from '../updater/UpdateBanner';
 import './settings.css';
 
@@ -27,11 +33,15 @@ export function SettingsPage() {
   useEffect(() => {
     if (!isNativeCapacitorRuntime()) return;
     let alive = true;
+    const unsubscribe = subscribeOtaStatus((st) => {
+      if (alive) setOtaStatus(st);
+    });
     void getOtaStatus().then((st) => {
       if (alive && st) setOtaStatus(st);
     });
     return () => {
       alive = false;
+      unsubscribe();
     };
   }, []);
 
@@ -75,11 +85,30 @@ export function SettingsPage() {
             {' · '}
             <span>{t('settings.about.dataDir', { dir: info.dataDir })}</span>
           </p>
-          {otaStatus?.pendingVersion && (
-            <p className="k-settings__ota-note" data-testid="ota-pending-note">
-              {t('settings.otaPendingNextLaunch', { version: otaStatus.pendingVersion })}
-            </p>
-          )}
+          {(() => {
+            const display = getOtaSyncDisplay(otaStatus);
+            if (!display) return null;
+            if (display.kind === 'pending') {
+              return (
+                <p className="k-settings__ota-note" data-testid="ota-pending-note">
+                  {t('settings.otaPendingNextLaunch', { version: display.version })}
+                </p>
+              );
+            }
+            const label =
+              display.kind === 'checking'
+                ? t('settings.otaChecking')
+                : display.version && display.percent != null
+                  ? t('settings.otaUpdatingVersionProgress', { version: display.version, percent: display.percent })
+                  : display.version
+                    ? t('settings.otaUpdatingVersion', { version: display.version })
+                    : t('settings.otaUpdating');
+            return (
+              <p className="k-settings__ota-note" data-testid="ota-updating-note" role="status" aria-live="polite">
+                {label}
+              </p>
+            );
+          })()}
         </div>
       </footer>
     </div>

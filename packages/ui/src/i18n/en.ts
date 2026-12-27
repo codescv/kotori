@@ -494,6 +494,10 @@ export const en: Messages = {
   'settings.ai.modelOptions': '{label} options',
   'settings.feedback.defaultSummary': 'User feedback',
   'settings.otaPendingNextLaunch': 'v{version} ready for next launch',
+  'settings.otaChecking': 'Checking for updates…',
+  'settings.otaUpdating': 'Updating…',
+  'settings.otaUpdatingVersion': 'Updating to v{version}…',
+  'settings.otaUpdatingVersionProgress': 'Updating to v{version}… {percent}%',
 
   'common.remove': 'Remove',
   'common.dismiss': 'Dismiss',

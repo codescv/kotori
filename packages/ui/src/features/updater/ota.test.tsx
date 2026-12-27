@@ -2,7 +2,7 @@ import { createHash, createPublicKey, generateKeyPairSync } from 'node:crypto';
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { HostProvider } from '../../host/HostContext';
 import { createMockPlatformHost } from '../../host/mock-host';
@@ -18,6 +18,7 @@ import {
   resetOtaClientState,
   resetOtaToBundled,
   syncOtaInBackground,
+  type OtaSyncResult,
 } from './ota';
 import { useUpdateStore } from './updater';
 // @ts-expect-error -- untyped ESM release script
@@ -30,6 +31,7 @@ type OtaMockPlugin = {
   sync: ReturnType<typeof vi.fn>;
   getStatus: ReturnType<typeof vi.fn>;
   resetToBundled: ReturnType<typeof vi.fn>;
+  addListener?: ReturnType<typeof vi.fn>;
 };
 
 function installCapacitorOta(platform: 'web' | 'ios' | 'android', overrides: Partial<OtaMockPlugin> = {}): OtaMockPlugin {
@@ -38,6 +40,7 @@ function installCapacitorOta(platform: 'web' | 'ios' | 'android', overrides: Par
     sync: overrides.sync ?? vi.fn(),
     getStatus: overrides.getStatus ?? vi.fn(),
     resetToBundled: overrides.resetToBundled ?? vi.fn(),
+    ...(overrides.addListener ? { addListener: overrides.addListener } : {}),
   };
   (globalThis as Record<string, unknown>).Capacitor = {
     getPlatform: () => platform,
@@ -167,7 +170,118 @@ describe('KotoriOta native client bridge', () => {
     await vi.advanceTimersByTimeAsync(2_500);
     expect(plugin.sync).toHaveBeenCalledTimes(1);
 
+    // Regaining connectivity after cooldown triggers a throttled background sync.
+    await vi.advanceTimersByTimeAsync(OTA_FOREGROUND_SYNC_COOLDOWN_MS + 1_000);
+    window.dispatchEvent(new Event('online'));
+    expect(plugin.sync).toHaveBeenCalledTimes(2);
+
+    // Restoring from bfcache (pageshow persisted) triggers a throttled background sync.
+    await vi.advanceTimersByTimeAsync(OTA_FOREGROUND_SYNC_COOLDOWN_MS + 1_000);
+    const ev = new Event('pageshow') as PageTransitionEvent;
+    Object.defineProperty(ev, 'persisted', { value: true });
+    window.dispatchEvent(ev);
+    expect(plugin.sync).toHaveBeenCalledTimes(3);
+
     cleanupOta();
+  });
+
+  it('shows live updating phases from statusChange and falls back to in-flight JS sync on iOS SettingsPage', async () => {
+    const listeners = new Set<(status: unknown) => void>();
+    const removeListener = vi.fn();
+    let resolveSync!: (res: OtaSyncResult) => void;
+    const plugin = installCapacitorOta('ios', {
+      addListener: vi.fn(async (_event: string, cb: (status: unknown) => void) => {
+        listeners.add(cb);
+        return {
+          remove: () => {
+            listeners.delete(cb);
+            removeListener();
+          },
+        };
+      }),
+      sync: vi.fn(
+        () =>
+          new Promise<OtaSyncResult>((resolve) => {
+            resolveSync = resolve;
+          }),
+      ),
+    });
+    plugin.getStatus.mockResolvedValue({
+      bundledVersion: '0.1.67',
+      activeVersion: '0.1.71',
+      isOtaActive: true,
+      pendingVersion: null,
+      nativeBridgeVersion: 1,
+    });
+
+    const host = createMockPlatformHost({ latencyMs: 0 });
+    await useSettingsStore.getState().load(host);
+    const { unmount } = render(
+      <HostProvider host={host}>
+        <SettingsPage />
+      </HostProvider>,
+    );
+    await waitFor(() => {
+      expect(listeners.size).toBe(1);
+    });
+
+    const syncPromise = syncOtaInBackground({ force: true, now: 10_000 });
+    await waitFor(() => {
+      expect(screen.getByTestId('ota-updating-note').textContent).toBe('正在更新…');
+    });
+
+    act(() => {
+      for (const cb of listeners) {
+        cb({
+          bundledVersion: '0.1.67',
+          activeVersion: '0.1.71',
+          isOtaActive: true,
+          pendingVersion: null,
+          nativeBridgeVersion: 1,
+          isSyncing: true,
+          syncPhase: 'checking',
+        });
+      }
+    });
+    expect(screen.getByTestId('ota-updating-note').textContent).toBe('正在检查更新…');
+
+    act(() => {
+      for (const cb of listeners) {
+        cb({
+          bundledVersion: '0.1.67',
+          activeVersion: '0.1.71',
+          isOtaActive: true,
+          pendingVersion: null,
+          nativeBridgeVersion: 1,
+          isSyncing: true,
+          syncPhase: 'downloading',
+          syncTargetVersion: '0.1.72',
+          syncDownloadedBytes: 500,
+          syncTotalBytes: 1000,
+        });
+      }
+    });
+    expect(screen.getByTestId('ota-updating-note').textContent).toBe('正在更新 v0.1.72… 50%');
+
+    await act(async () => {
+      resolveSync({
+        status: 'staged',
+        bundledVersion: '0.1.67',
+        activeVersion: '0.1.71',
+        pendingVersion: '0.1.72',
+        nativeBridgeVersion: 1,
+      });
+      await syncPromise;
+    });
+    expect(screen.queryByTestId('ota-updating-note')).toBeNull();
+    expect(screen.getByTestId('ota-pending-note').textContent).toBe('v0.1.72 已就绪，下次启动生效');
+    expect(screen.queryByTestId('settings-update-section')).toBeNull();
+
+    unmount();
+    await waitFor(() => {
+      expect(removeListener).toHaveBeenCalledTimes(1);
+    });
+    await host.dispose();
   });
 });
 
