@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { DownloadRequest, JimakuEntry, JimakuFile, NyaaTorrentItem } from '@kotori/core';
@@ -5,6 +7,8 @@ import { HostProvider } from '../../host/HostContext';
 import { createMockPlatformHost, type MockPlatformHost } from '../../host/mock-host';
 import { NyaaSearch } from './NyaaSearch';
 import { useDownloadsStore } from './useDownloadsStore';
+
+const baseCss = readFileSync(resolve(import.meta.dirname, '../../theme/styles.css'), 'utf8');
 
 function setup(opts: Parameters<typeof createMockPlatformHost>[0] = {}): MockPlatformHost {
   const host = createMockPlatformHost({ latencyMs: 0, ...opts });
@@ -64,6 +68,36 @@ describe('NyaaSearch', () => {
     fireEvent.click(seriesRadio);
     expect(screen.getByLabelText('搜索番剧（如：芙莉莲、孤独摇滚）')).toBeInTheDocument();
     expect(screen.getByTestId('nyaa-series-sort-bar')).toBeInTheDocument();
+  });
+
+  it('uses outlined vector icons and unified unselected foreground weight on nyaa-mode-bar', () => {
+    setup();
+
+    const modeBar = screen.getByTestId('nyaa-mode-bar');
+    const seriesRadio = within(modeBar).getByRole('radio', { name: '番剧系列探索' });
+    const directRadio = within(modeBar).getByRole('radio', { name: '直接搜种子' });
+
+    // Default state: series selected (check) + direct unselected (outlined magnet with hollow subpaths)
+    const seriesSvg = seriesRadio.querySelector('svg.k-icon');
+    const directSvg = directRadio.querySelector('svg.k-icon');
+    expect(seriesSvg).toHaveAttribute('width', '18');
+    expect(seriesSvg).toHaveAttribute('height', '18');
+    expect(directSvg).toHaveAttribute('width', '18');
+    expect(directSvg).toHaveAttribute('height', '18');
+
+    const magnetD = directSvg?.querySelector('path')?.getAttribute('d') ?? '';
+    // Outlined horseshoe magnet includes outer shell + hollow pole cap cutouts + hollow U-arch interior
+    expect(magnetD).toContain('a7.2 7.2');
+    expect(magnetD).toContain('a4.8 4.8');
+
+    // Switched state: direct selected (check) + series unselected (outlined movie with hollow frame cutout)
+    fireEvent.click(directRadio);
+    const seriesUnselectedD = seriesRadio.querySelector('svg.k-icon path')?.getAttribute('d') ?? '';
+    expect(seriesUnselectedD).toContain('M4 6.47L5.76 10H20v8H4V6.47');
+
+    // Unselected segmented items use muted on-surface-variant foreground matching sibling controls
+    expect(baseCss).toMatch(/\.k-segmented__item\s*\{[^}]*color:\s*var\(--md-sys-color-on-surface-variant\);/s);
+    expect(baseCss).toMatch(/\.k-segmented__item\.is-selected\s*\{[^}]*color:\s*var\(--md-sys-color-on-secondary-container\);/s);
   });
 
   it('Stage 1 -> Stage 2: searches Bocchi series list, opens Series Detail, and ranks [Judas] Bocchi the Rock! #1', async () => {

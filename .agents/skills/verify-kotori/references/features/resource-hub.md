@@ -25,7 +25,7 @@ watches:
 
 ## Observable Invariants
 - Clicking each sub-tab updates `downloads-tabpanel[data-active-tab]` (`tasks`, `anime`, `subtitles`, `manga`) and mounts only the active sub-tab at rest.
-- In `NyaaSearch`, switching modes in `nyaa-mode-bar` (`role="radiogroup"`) dynamically updates the search input label between anime discovery and direct torrent search prompts and toggles `nyaa-series-sort-bar`.
+- In `NyaaSearch`, switching modes in `nyaa-mode-bar` (`role="radiogroup"`) dynamically updates the search input label between anime discovery and direct torrent search prompts, toggles `nyaa-series-sort-bar`, and keeps unselected options on 18px outlined icons (`movieOutlined` / `magnet`) with `--md-sys-color-on-surface-variant` foreground across light and dark themes.
 - On compact viewports, Nyaa collapses category/sort chips behind `nyaa-filters-toggle` (`aria-expanded`); expanding reveals `nyaa-category-row` and `nyaa-sort-row`.
 - In `MokuroCatalogBrowser`, already-owned series display `mokuro-series-owned` on the series card; matching owned volumes show `mokuro-open-library`, and multi-volume unowned series show `mokuro-download-all`.
 - In `NyaaSearch` and `JimakuSearch`, rapidly switching series/entries or returning to the list discards stale out-of-order async responses (torrents, Jimaku subtitles, and errors) so slow prior requests never overwrite the active selection.

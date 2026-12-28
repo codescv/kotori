@@ -811,7 +811,7 @@ export function NyaaSearch() {
           onChange={switchSearchMode}
           className="k-dl-mode-segmented"
           segments={[
-            { value: 'series', label: t('downloads.nyaa.modeSeries'), icon: 'movie' },
+            { value: 'series', label: t('downloads.nyaa.modeSeries'), icon: 'movieOutlined' },
             { value: 'direct', label: t('downloads.nyaa.modeDirect'), icon: 'magnet' },
           ]}
         />

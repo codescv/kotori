@@ -121,6 +121,78 @@ test.describe('@resource-hub Resource Hub', () => {
       await captureScoutScreenshot(page, '05-resource-hub-desktop');
 
       // Sorting reorders series list; switching to direct torrent mode updates placeholder and hides series sort bar
+      const readModeIconState = async () =>
+        modeBar.evaluate((bar) => {
+          const rootStyle = getComputedStyle(document.documentElement);
+          const probe = (token: string) => {
+            const el = document.createElement('span');
+            el.style.color = rootStyle.getPropertyValue(token).trim();
+            document.body.appendChild(el);
+            const resolved = getComputedStyle(el).color;
+            el.remove();
+            return resolved;
+          };
+          const radios = [...bar.querySelectorAll<HTMLButtonElement>('[role="radio"]')];
+          return {
+            theme: document.documentElement.dataset.theme,
+            onSurfaceVariant: probe('--md-sys-color-on-surface-variant'),
+            onSecondaryContainer: probe('--md-sys-color-on-secondary-container'),
+            radios: radios.map((btn) => {
+              const svg = btn.querySelector<SVGSVGElement>('svg.k-icon');
+              const path = svg?.querySelector('path');
+              return {
+                selected: btn.getAttribute('aria-checked') === 'true',
+                color: getComputedStyle(btn).color,
+                iconColor: svg ? getComputedStyle(svg).color : '',
+                iconWidth: svg?.getAttribute('width') ?? '',
+                iconHeight: svg?.getAttribute('height') ?? '',
+                d: path?.getAttribute('d') ?? '',
+              };
+            }),
+          };
+        });
+
+      const assertModeBarIconsBalanced = async (expectedTheme: 'light' | 'dark', selectedIdx: 0 | 1) => {
+        await expect
+          .poll(async () => {
+            const state = await readModeIconState();
+            const sel = state.radios[selectedIdx];
+            const unsel = state.radios[selectedIdx === 0 ? 1 : 0];
+            return {
+              theme: state.theme,
+              selMatched: Boolean(sel && sel.color === state.onSecondaryContainer && sel.iconColor === state.onSecondaryContainer),
+              unselMatched: Boolean(unsel && unsel.color === state.onSurfaceVariant && unsel.iconColor === state.onSurfaceVariant),
+            };
+          })
+          .toEqual({ theme: expectedTheme, selMatched: true, unselMatched: true });
+
+        const state = await readModeIconState();
+        expect(state.radios).toHaveLength(2);
+        const sel = state.radios[selectedIdx]!;
+        const unsel = state.radios[selectedIdx === 0 ? 1 : 0]!;
+        expect(sel.selected).toBe(true);
+        expect(unsel.selected).toBe(false);
+        expect(sel.iconWidth).toBe('18');
+        expect(sel.iconHeight).toBe('18');
+        expect(unsel.iconWidth).toBe('18');
+        expect(unsel.iconHeight).toBe('18');
+        expect(sel.color).toBe(state.onSecondaryContainer);
+        expect(sel.iconColor).toBe(state.onSecondaryContainer);
+        expect(unsel.color).toBe(state.onSurfaceVariant);
+        expect(unsel.iconColor).toBe(state.onSurfaceVariant);
+        if (selectedIdx === 0) {
+          expect(unsel.d).toContain('a7.2 7.2');
+        } else {
+          expect(unsel.d).toContain('M4 6.47L5.76 10H20v8H4V6.47');
+        }
+      };
+
+      await assertModeBarIconsBalanced('light', 0);
+      await page.emulateMedia({ colorScheme: 'dark' });
+      await assertModeBarIconsBalanced('dark', 0);
+      await page.emulateMedia({ colorScheme: 'light' });
+      await assertModeBarIconsBalanced('light', 0);
+
       const sortButtons = sortBar.getByRole('button');
       await sortButtons.nth(1).click();
       await expect(sortButtons.nth(1)).toHaveAttribute('aria-pressed', 'true');
@@ -129,6 +201,7 @@ test.describe('@resource-hub Resource Hub', () => {
       await expect(modeRadios.nth(1)).toHaveAttribute('aria-checked', 'true');
       await expect(nyaaSearchLabel).toContainText(/Search Nyaa|搜索 Nyaa|Nyaa を検索/);
       await expect(sortBar).toHaveCount(0);
+      await assertModeBarIconsBalanced('light', 1);
       await modeRadios.nth(0).click();
       await expect(nyaaSearchLabel).toContainText(/Search anime|搜索番剧|アニメ作品を検索/);
       await expect(sortBar).toBeVisible();
