@@ -12,3 +12,8 @@ test-results/
 packages/host-android/android/.gradle/
 packages/host-android/android/app/build/
 packages/host-android/android/build/
+packages/host-ios/WebBundle/
+packages/host-ios/build/
+packages/host-ios/output/
+packages/host-ios/DerivedData/
+packages/host-ios/Config/Signing.local.xcconfig

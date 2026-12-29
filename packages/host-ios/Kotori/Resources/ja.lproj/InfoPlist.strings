@@ -1,0 +1,2 @@
+/* Localized Info.plist strings (Japanese) */
+"NSLocalNetworkUsageDescription" = "Kotori はローカルネットワーク上のメディアサーバーから動画や字幕をストリーミングし、採集したカードをパソコンの AnkiConnect へ送信します。";

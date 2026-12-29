@@ -67,6 +67,7 @@ flowchart LR
 | [`packages/ui`](./packages/ui) | 共享前端：React 19 + 自研轻量 M3 组件（CSS 变量 + `material-color-utilities` 生成色板）、zustand 状态、四大页签、`AiBreakdownPanel`；只通过 `useHost()` 访问平台。自带 `MockPlatformHost` 演示数据。 |
 | [`packages/host-node`](./packages/host-node) | 桌面宿主：Node 服务端（Hono 路由、`node:sqlite` WAL 数据库、HTTP 206 视频流、`ffmpeg` 字幕提取、纯 TS BitTorrent、下载管理器）+ 浏览器端 `RestPlatformHost`（REST + SSE）。`dist/server.mjs` 为 esbuild 单文件包，最终用户只需 `node`。 |
 | [`packages/host-android`](./packages/host-android) | Android 宿主：完全运行在 Capacitor WebView 内的 `CapacitorPlatformHost`（IndexedDB 存储、Filesystem 文件、直连 Gemini / Jimaku / mokuro.moe；种子链接交给外部 BT 应用）。 |
+| [`packages/host-ios`](./packages/host-ios) | iOS 宿主：独立的单 Target Xcode 工程（Swift 6，iOS 17+，零 SPM/CocoaPods 依赖），复用同一套 Web UI 构建（`pnpm ios:prepare`），内置纯 Swift Matroska → MP4 Remuxer、本地 HTTP Range 服务、BitTorrent 引擎与 ECDSA P-256 签名 Web OTA。 |
 
 **零原生插件保证**：`pnpm-workspace.yaml` 使用 `allowBuilds`（仅显式禁用 `esbuild: false`，其余依赖默认拒绝执行任何编译脚本）并屏蔽 `better-sqlite3`、`node-datachannel`、`sharp` 等原生模块；`pnpm check:native` 会扫描 `@kotori/host-node` 与 `@kotori/core` 的运行时依赖树，发现 `.node` / `binding.gyp` / `node-gyp` 即失败。数据库使用 Node 内置的 `node:sqlite`，BitTorrent 由纯 JS 的 `bencode` / `bittorrent-protocol` / `bittorrent-dht` / `ut_metadata` 加自研胶水实现（**不使用 webtorrent**）。
 

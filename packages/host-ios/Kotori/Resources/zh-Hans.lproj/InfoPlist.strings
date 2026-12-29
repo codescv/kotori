@@ -1,0 +1,2 @@
+/* Localized Info.plist strings (Simplified Chinese) */
+"NSLocalNetworkUsageDescription" = "Kotori 需要访问本地网络以串流局域网媒体服务器上的视频和字幕，并将采集的卡片推送到电脑上的 AnkiConnect。";

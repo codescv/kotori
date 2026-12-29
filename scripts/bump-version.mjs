@@ -88,4 +88,11 @@ const updatedGradle = gradle
   .replace(/versionName\s+"[^"]+"/, `versionName "${nextVersion}"`);
 writeFileSync(gradlePath, updatedGradle, 'utf8');
 
-console.log(`[bump-version] ${oldVersion} -> ${nextVersion} (Android versionCode ${nextVersionCode})`);
+const iosXcconfigPath = resolve(rootDir, 'packages/host-ios/Config/Kotori.xcconfig');
+const iosXcconfig = readFileSync(iosXcconfigPath, 'utf8');
+const updatedIosXcconfig = iosXcconfig
+  .replace(/^MARKETING_VERSION\s*=\s*.*$/m, `MARKETING_VERSION = ${nextVersion}`)
+  .replace(/^CURRENT_PROJECT_VERSION\s*=\s*.*$/m, `CURRENT_PROJECT_VERSION = ${nextVersionCode}`);
+writeFileSync(iosXcconfigPath, updatedIosXcconfig, 'utf8');
+
+console.log(`[bump-version] ${oldVersion} -> ${nextVersion} (Android versionCode / iOS build ${nextVersionCode})`);

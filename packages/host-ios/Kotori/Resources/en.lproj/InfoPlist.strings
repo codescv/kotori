@@ -1,0 +1,2 @@
+/* Localized Info.plist strings (English) */
+"NSLocalNetworkUsageDescription" = "Kotori streams videos and subtitles from your LAN media server and pushes mined cards to AnkiConnect on your computer.";
